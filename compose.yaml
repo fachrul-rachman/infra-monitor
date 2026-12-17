@@ -1,0 +1,84 @@
+name: infra-monitor
+
+x-app: &app
+    image: infra-monitor:local
+    build:
+        context: .
+        target: development
+    environment:
+        APP_NAME: Infra Monitor
+        APP_ENV: local
+        APP_KEY: ${APP_KEY:?Generate a local APP_KEY before starting the app services}
+        APP_DEBUG: 'false'
+        APP_URL: http://localhost:${COMPOSE_HTTP_PORT:-18080}
+        DB_CONNECTION: pgsql
+        DB_HOST: db
+        DB_DATABASE: infra_monitor
+        DB_USERNAME: infra_monitor
+        DB_PASSWORD: ${COMPOSE_DB_PASSWORD:?Set a dedicated password for the Compose database}
+        CACHE_STORE: database
+        SESSION_DRIVER: database
+        SESSION_ENCRYPT: 'true'
+        QUEUE_CONNECTION: database
+        DISCORD_ALERTS_ENABLED: '${DISCORD_ALERTS_ENABLED:-false}'
+        DISCORD_WEBHOOK_URL: '${DISCORD_WEBHOOK_URL:-}'
+        EXTERNAL_MONITORING_ENABLED: '${EXTERNAL_MONITORING_ENABLED:-false}'
+        LOG_CHANNEL: stderr
+    depends_on:
+        db:
+            condition: service_healthy
+
+services:
+    db:
+        image: postgres:19.0-alpine
+        environment:
+            POSTGRES_DB: infra_monitor
+            POSTGRES_USER: infra_monitor
+            POSTGRES_PASSWORD: ${COMPOSE_DB_PASSWORD:?Set a dedicated password for the Compose database}
+        ports:
+            - '127.0.0.1:${COMPOSE_DB_PORT:-15432}:5432'
+        volumes:
+            - database:/var/lib/postgresql
+        healthcheck:
+            test: ['CMD-SHELL', 'pg_isready -U infra_monitor -d infra_monitor']
+            interval: 3s
+            timeout: 3s
+            retries: 15
+
+    migrate:
+        <<: *app
+        profiles: [container-app]
+        command: ['php', 'artisan', 'migrate', '--force']
+
+    web:
+        <<: *app
+        profiles: [container-app]
+        command: ['php', 'artisan', 'serve', '--host=0.0.0.0', '--port=8000']
+        depends_on: &migrated
+            migrate:
+                condition: service_completed_successfully
+        ports:
+            - '127.0.0.1:${COMPOSE_HTTP_PORT:-18080}:8000'
+
+    worker:
+        <<: *app
+        profiles: [container-app]
+        command:
+            [
+                'php',
+                'artisan',
+                'queue:work',
+                'database',
+                '--tries=3',
+                '--timeout=60',
+            ]
+        depends_on: *migrated
+
+    scheduler:
+        <<: *app
+        profiles: [container-app]
+        command: ['php', 'artisan', 'schedule:work']
+        depends_on: *migrated
+
+volumes:
+    database:

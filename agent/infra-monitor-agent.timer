@@ -1,0 +1,11 @@
+[Unit]
+Description=Submit an Infra Monitor host report every minute
+
+[Timer]
+OnCalendar=minutely
+RandomizedDelaySec=10s
+FixedRandomDelay=yes
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

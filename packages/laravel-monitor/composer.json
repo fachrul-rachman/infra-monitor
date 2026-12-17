@@ -1,0 +1,26 @@
+{
+    "name": "infra-monitor/laravel-monitor",
+    "description": "Send Laravel scheduler heartbeats to an Infra Monitor instance.",
+    "type": "library",
+    "require": {
+        "php": "^8.3",
+        "composer-runtime-api": "^2.0",
+        "ext-curl": "*",
+        "illuminate/console": "^13.0",
+        "illuminate/database": "^13.0",
+        "illuminate/support": "^13.0",
+        "symfony/process": "^7.4.5 || ^8.0.5"
+    },
+    "autoload": {
+        "psr-4": {
+            "InfraMonitor\\LaravelMonitor\\": "src/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "InfraMonitor\\LaravelMonitor\\MonitorServiceProvider"
+            ]
+        }
+    }
+}

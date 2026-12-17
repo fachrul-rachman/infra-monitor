@@ -1,0 +1,72 @@
+name: tests
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:19.0-alpine
+        env:
+          POSTGRES_DB: infra_monitor_test
+          POSTGRES_USER: infra_test
+          POSTGRES_PASSWORD: local-ci-fixture-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U infra_test -d infra_monitor_test"
+          --health-interval 4s
+          --health-timeout 3s
+          --health-retries 15
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: '8.6'
+          tools: composer:v2
+          extensions: pdo_pgsql, pdo_sqlite
+          coverage: none
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26.15.0'
+          cache: npm
+
+      - name: Setup Application
+        run: |
+          composer install --no-interaction --prefer-dist
+          cp .env.example .env
+          echo "APP_KEY=$(php artisan key:generate --show --no-ansi)" >> "$GITHUB_ENV"
+          npm ci
+          npm run build
+
+      - name: Run CI Checks
+        run: composer ci:check
+
+      - name: Test the database queue with PostgreSQL
+        env:
+          INFRA_POSTGRES_TEST: '1'
+          APP_ENV: testing
+          DB_CONNECTION: pgsql
+          DB_HOST: 127.0.0.1
+          DB_PORT: ${{ job.services.postgres.ports[5432] }}
+          DB_DATABASE: infra_monitor_test
+          DB_USERNAME: infra_test
+          DB_PASSWORD: local-ci-fixture-only
+          QUEUE_CONNECTION: database
+        run: vendor/bin/pest tests/Feature/PostgresQueueTest.php

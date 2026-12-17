@@ -1,0 +1,109 @@
+@import 'tailwindcss';
+
+@source '../views';
+@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
+
+@theme {
+    /* One palette. Drop Tailwind's default colors so only these tokens exist. */
+    --color-*: initial;
+
+    --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+    --font-mono:
+        'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    /* Graphite surfaces, darkest to lightest. */
+    --color-sidebar: #0f0f10;
+    --color-page: #141415;
+    --color-card: #19191b;
+    --color-raised: #232325;
+    --color-line: rgb(237 237 237 / 0.08);
+    --color-scrim: #000;
+
+    /* Three text roles. */
+    --color-fg: #ededed;
+    --color-fg-2: #a1a1a6;
+    --color-fg-3: #8d8d93;
+
+    /* One accent: primary action, selection, focus. */
+    --color-accent: #ff7a2f;
+    --color-on-accent: #0b0d10;
+
+    /* Status colors carry status only. Warning stays yellow so it never reads as the orange accent. */
+    --color-ok: #4cc38a;
+    --color-warn: #e6c34a;
+    --color-crit: #f2686d;
+
+    --ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@layer base {
+    /* Dark only: native controls, scrollbars and the canvas follow it. */
+    :root {
+        color-scheme: dark;
+        accent-color: var(--color-accent);
+    }
+
+    html,
+    body {
+        background-color: var(--color-page);
+    }
+
+    body {
+        color: var(--color-fg);
+        font-size: 0.875rem;
+        line-height: 1.25rem;
+    }
+
+    /* Tailwind v4 borders default to currentColor; use the hairline instead. */
+    *,
+    ::after,
+    ::before,
+    ::backdrop,
+    ::file-selector-button {
+        border-color: var(--color-line);
+    }
+
+    :focus-visible {
+        outline: 2px solid var(--color-accent);
+        outline-offset: 2px;
+    }
+
+    ::selection {
+        background-color: color-mix(
+            in oklab,
+            var(--color-accent) 35%,
+            transparent
+        );
+    }
+
+    /* A modal dialog must not let scrolling chain to the page behind it. */
+    dialog:modal {
+        overscroll-behavior: contain;
+    }
+
+    dialog::backdrop {
+        overflow: hidden;
+        overscroll-behavior: contain;
+    }
+
+    /* Plain text links get a 44px touch target on phones without moving the layout. */
+    @media (max-width: 767px) {
+        main a:not(.h-11) {
+            display: inline-block;
+            max-width: 100%;
+            padding-block: 13px;
+            margin-block: -13px;
+        }
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    ::after,
+    ::before {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        scroll-behavior: auto !important;
+        transition-duration: 0.01ms !important;
+    }
+}

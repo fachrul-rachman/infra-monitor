@@ -1,0 +1,90 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import monitoring_agent as agent
+
+
+class AgentTests(unittest.TestCase):
+    def test_permission_failure_retains_other_measurements(self):
+        with (
+            patch.object(agent, "cpu_usage", return_value=123),
+            patch.object(agent, "memory_usage", side_effect=PermissionError),
+            patch.object(agent, "disk_usage", return_value=567),
+        ):
+            report = agent.collect_report()
+        self.assertEqual(report["resources"], {"cpu": 123, "memory": None, "disk": 567})
+        self.assertEqual(report["permission_denied"], ["memory"])
+
+    def test_endpoint_disallows_non_https_credentials_and_paths(self):
+        self.assertEqual(agent.endpoint_host("https://monitor.example/"), "monitor.example")
+        for url in (
+            "http://monitor.example", "https://user@monitor.example",
+            "https://monitor.example/internal", "https://monitor.example:8443",
+            "https://monitor.example?secret=value",
+        ):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                agent.endpoint_host(url)
+
+    @patch.object(agent.time, "sleep")
+    @patch.object(agent.http.client, "HTTPSConnection")
+    def test_retries_use_the_same_payload_and_are_bounded(self, create_connection, sleep):
+        connection = create_connection.return_value
+        connection.request.side_effect = OSError
+        self.assertFalse(agent.send_report("monitor.example", "fixture", {"report_id": "fixture"}))
+        self.assertEqual(connection.request.call_count, 3)
+        self.assertEqual(connection.close.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+        self.assertTrue(all(call == connection.request.call_args for call in connection.request.call_args_list))
+
+    @patch.object(agent.http.client, "HTTPSConnection")
+    def test_never_follows_redirects(self, create_connection):
+        response = MagicMock(status=302)
+        connection = create_connection.return_value
+        connection.getresponse.return_value.__enter__.return_value = response
+        self.assertFalse(agent.send_report("monitor.example", "fixture", {}))
+        create_connection.assert_called_once()
+
+    def test_tracked_units_keeps_valid_names_once_and_within_the_limit(self):
+        names = ",".join(["nginx.service", " nginx.service", "bad name", "../x.service", "php8.3-fpm.service", "docker.socket"])
+        self.assertEqual(agent.tracked_units(names), ["nginx.service", "php8.3-fpm.service"])
+        many = ",".join(f"s{i}.service" for i in range(30))
+        self.assertEqual(len(agent.tracked_units(many)), agent.MAX_SERVICES)
+        self.assertEqual(agent.tracked_units(""), [])
+
+    def test_service_usage_reads_cgroup_files_and_distinguishes_missing_from_unreadable(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(agent, "CGROUP_ROOT", Path(root)):
+            running = Path(root) / "nginx.service"
+            running.mkdir()
+            (running / "cpu.stat").write_text("usage_usec 123456\nuser_usec 100\nsystem_usec 23\n")
+            (running / "memory.current").write_text("4096\n")
+            broken = Path(root) / "broken.service"
+            broken.mkdir()
+            (broken / "cpu.stat").write_text("nothing useful\n")
+            (broken / "memory.current").write_text("1\n")
+
+            self.assertEqual(agent.service_usage("nginx.service"), (123456, 4096))
+            self.assertEqual(agent.service_usage("stopped.service"), (None, None))
+            self.assertIs(agent.service_usage("broken.service"), False)
+            self.assertEqual(
+                agent.collect_services(["nginx.service", "stopped.service", "broken.service"]),
+                [
+                    {"name": "nginx.service", "cpu_usec": 123456, "memory_bytes": 4096},
+                    {"name": "stopped.service", "cpu_usec": None, "memory_bytes": None},
+                ],
+            )
+
+    def test_report_has_services_only_when_units_are_tracked(self):
+        with (
+            patch.object(agent, "cpu_usage", return_value=1),
+            patch.object(agent, "memory_usage", return_value=2),
+            patch.object(agent, "disk_usage", return_value=3),
+            patch.object(agent, "collect_services", return_value=[{"name": "a.service", "cpu_usec": 1, "memory_bytes": 2}]),
+        ):
+            self.assertNotIn("services", agent.collect_report())
+            self.assertEqual(len(agent.collect_report(["a.service"])["services"]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

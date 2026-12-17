@@ -1,0 +1,45 @@
+const OPERATING_ZONE = 'Asia/Jakarta';
+
+const absolute = new Map<string, Intl.DateTimeFormat>();
+const relative = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
+
+/** One absolute format for every screen, such as "17 Dec 2026, 08:44 WIB". */
+export function formatTime(
+    value: string,
+    timeZone: string = OPERATING_ZONE,
+): string {
+    const jakarta = timeZone === OPERATING_ZONE;
+    let format = absolute.get(timeZone);
+    if (format === undefined) {
+        format = new Intl.DateTimeFormat('en-GB', {
+            timeZone,
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+            ...(jakarta ? {} : { timeZoneName: 'short' }),
+        });
+        absolute.set(timeZone, format);
+    }
+
+    return format.format(new Date(value)) + (jakarta ? ' WIB' : '');
+}
+
+/** "3 minutes ago" within a day, the absolute time after that. */
+export function formatRelative(value: string, now: number): string {
+    const seconds = Math.round((new Date(value).getTime() - now) / 1000);
+    const distance = Math.abs(seconds);
+
+    if (distance < 45) {
+        return 'just now';
+    }
+    if (distance < 3600) {
+        return relative.format(Math.round(seconds / 60), 'minute');
+    }
+    if (distance < 86_400) {
+        return relative.format(Math.round(seconds / 3600), 'hour');
+    }
+
+    return formatTime(value);
+}
