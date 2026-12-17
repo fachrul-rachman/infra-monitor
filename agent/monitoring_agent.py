@@ -13,10 +13,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 REPORT_PATH = "/api/v1/server-reports"
 CGROUP_ROOT = Path("/sys/fs/cgroup/system.slice")
-UNIT_PATTERN = re.compile(r"[A-Za-z0-9:_.@-]{1,93}\.(?:service|scope)")
+# Written every minute by the root-owned infra-monitor-containers timer: one "name id" pair per line.
+CONTAINER_LIST = Path("/run/infra-monitor-containers")
+UNIT_PATTERN = re.compile(
+    r"[A-Za-z0-9:_.@-]{1,93}\.(?:service|scope)|docker:[A-Za-z0-9][A-Za-z0-9_.-]{0,62}"
+)
+CONTAINER_ID = re.compile(r"[a-f0-9]{64}")
 MAX_SERVICES = 20
 
 
@@ -74,6 +79,19 @@ def tracked_units(setting):
     return units
 
 
+def container_scope(name):
+    """The cgroup scope of a running container by name, None when it is not running, False when unknown."""
+    try:
+        with CONTAINER_LIST.open(encoding="ascii") as listing:
+            for line in listing:
+                parts = line.split()
+                if len(parts) == 2 and parts[0] == name:
+                    return f"docker-{parts[1]}.scope" if CONTAINER_ID.fullmatch(parts[1]) else False
+    except (OSError, ValueError):
+        return False
+    return None
+
+
 def service_usage(unit):
     """Cumulative CPU microseconds and current memory bytes of a unit, from its readable cgroup files.
 
@@ -81,6 +99,13 @@ def service_usage(unit):
     the files cannot be read, so the service is left out instead of looking stopped.
     """
     directory = CGROUP_ROOT / unit
+    if unit.startswith("docker:"):
+        scope = container_scope(unit[len("docker:"):])
+        if scope is False:
+            return False
+        if scope is None:
+            return None, None
+        directory = CGROUP_ROOT / scope
     try:
         with (directory / "cpu.stat").open(encoding="ascii") as stat:
             cpu = next(int(line.split()[1]) for line in stat if line.startswith("usage_usec "))

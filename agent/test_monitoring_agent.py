@@ -75,6 +75,28 @@ class AgentTests(unittest.TestCase):
                 ],
             )
 
+    def test_containers_resolve_by_name_through_the_root_written_list(self):
+        identifier = "a" * 64
+        with tempfile.TemporaryDirectory() as root, patch.object(agent, "CGROUP_ROOT", Path(root)):
+            listing = Path(root) / "containers"
+            listing.write_text(f"web-1 {identifier}\nbad-1 not-an-id\n")
+            scope = Path(root) / f"docker-{identifier}.scope"
+            scope.mkdir()
+            (scope / "cpu.stat").write_text("usage_usec 77\n")
+            (scope / "memory.current").write_text("2048\n")
+            with patch.object(agent, "CONTAINER_LIST", listing):
+                self.assertEqual(agent.service_usage("docker:web-1"), (77, 2048))
+                self.assertEqual(agent.service_usage("docker:gone-1"), (None, None))
+                self.assertIs(agent.service_usage("docker:bad-1"), False)
+            with patch.object(agent, "CONTAINER_LIST", Path(root) / "missing"):
+                self.assertIs(agent.service_usage("docker:web-1"), False)
+
+    def test_tracked_units_accepts_container_names(self):
+        self.assertEqual(
+            agent.tracked_units("docker:web-1,docker:,docker:-x,docker:a b,nginx.service"),
+            ["docker:web-1", "nginx.service"],
+        )
+
     def test_report_has_services_only_when_units_are_tracked(self):
         with (
             patch.object(agent, "cpu_usage", return_value=1),

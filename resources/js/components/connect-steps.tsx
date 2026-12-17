@@ -98,7 +98,7 @@ export function ServerConnectSteps({
                 },
                 {
                     title: 'Add the protected settings',
-                    detail: 'Set the monitor address, then put the token alone in the token file. The token file must be readable only by root. To follow the CPU and memory of chosen services, also list them in TRACKED_SERVICES and add the same names under Tracked services.',
+                    detail: 'Set the monitor address, then put the token alone in the token file. The token file must be readable only by root. To follow the CPU and memory of chosen services or Docker containers, also list them in TRACKED_SERVICES (containers as docker:name) and add the same names under Tracked services. Containers also need the optional timer below.',
                     code:
                         'install -d -m 0700 /etc/infra-monitor-agent\n' +
                         'echo "MONITOR_ORIGIN=' +
@@ -106,7 +106,9 @@ export function ServerConnectSteps({
                         '" > /etc/infra-monitor-agent/origin\n' +
                         'install -m 0600 /dev/null /etc/infra-monitor-agent/token\n' +
                         '# paste the token alone into /etc/infra-monitor-agent/token\n' +
-                        '# optional: echo "TRACKED_SERVICES=nginx.service,php8.3-fpm.service" >> /etc/infra-monitor-agent/origin',
+                        '# optional: echo "TRACKED_SERVICES=nginx.service,docker:web-1" >> /etc/infra-monitor-agent/origin\n' +
+                        '# containers only: install agent/infra-monitor-containers.service and .timer in /etc/systemd/system,\n' +
+                        '# then: systemctl enable --now infra-monitor-containers.timer',
                     label: 'settings commands',
                 },
                 {

@@ -53,7 +53,7 @@ it('lets the admin track, relabel, link and stop tracking a service, within limi
     $archived->forceFill(['archived_at' => now()])->save();
     $url = "/servers/{$server->id}/services";
 
-    foreach (['nginx', 'nginx.service; rm -rf', '../x.service', str_repeat('a', 95).'.service'] as $bad) {
+    foreach (['nginx', 'nginx.service; rm -rf', '../x.service', str_repeat('a', 95).'.service', 'docker:', 'docker:-x', 'docker:a b', 'docker:../x', 'docker:'.str_repeat('a', 64)] as $bad) {
         $this->from('/servers/'.$server->id)->post($url, ['unit' => $bad])->assertSessionHasErrors('unit');
     }
     $this->from('/servers/'.$server->id)->post($url, ['unit' => 'nginx.service', 'application_id' => $archived->id])->assertSessionHasErrors('application_id');
@@ -61,8 +61,8 @@ it('lets the admin track, relabel, link and stop tracking a service, within limi
     $this->from('/servers/'.$server->id)->post($url, ['unit' => 'nginx.service'])->assertSessionHasErrors('unit');
 
     $component = ServerComponent::query()->sole();
-    $this->patch("{$url}/{$component->id}", ['unit' => 'php8.3-fpm.service', 'label' => null, 'application_id' => null])->assertRedirect();
-    expect($component->fresh()?->unit)->toBe('php8.3-fpm.service')->and($component->fresh()?->application_id)->toBeNull();
+    $this->patch("{$url}/{$component->id}", ['unit' => 'docker:web-1', 'label' => null, 'application_id' => null])->assertRedirect();
+    expect($component->fresh()?->unit)->toBe('docker:web-1')->and($component->fresh()?->application_id)->toBeNull();
 
     for ($i = 1; $i < ServerComponent::MAX_PER_SERVER; $i++) {
         $this->post($url, ['unit' => "extra{$i}.service"])->assertRedirect();

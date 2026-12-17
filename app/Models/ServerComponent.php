@@ -24,8 +24,8 @@ final class ServerComponent extends Model
     /** Most services one server may track. */
     public const int MAX_PER_SERVER = 20;
 
-    /** A systemd service or scope name, as in nginx.service. */
-    public const string UNIT_PATTERN = '/\A[a-zA-Z0-9:_.@\\-]{1,93}\.(?:service|scope)\z/';
+    /** A systemd service or scope name such as nginx.service, or a Docker container as docker:container-name. */
+    public const string UNIT_PATTERN = '/\A(?:[a-zA-Z0-9:_.@\\-]{1,93}\.(?:service|scope)|docker:[a-zA-Z0-9][a-zA-Z0-9_.\\-]{0,62})\z/';
 
     protected $fillable = ['unit', 'label', 'application_id'];
 

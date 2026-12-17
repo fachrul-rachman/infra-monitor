@@ -92,12 +92,12 @@ function ServiceForm({
 
     return (
         <form onSubmit={save} className="grid gap-4">
-            <Field label="Service name" error={form.errors.unit}>
+            <Field label="Service or container" error={form.errors.unit}>
                 <input
                     className={controlClass}
                     required
                     maxLength={100}
-                    placeholder="e.g. nginx.service"
+                    placeholder="nginx.service or docker:container-name"
                     value={form.data.unit}
                     aria-invalid={Boolean(form.errors.unit)}
                     onChange={(event) =>
@@ -355,9 +355,10 @@ export default function Server({
                     >
                         {services.length === 0 ? (
                             <EmptyState title="No services tracked">
-                                Add a service such as nginx.service to see which
+                                Add a service such as nginx.service, or a
+                                container as docker:container-name, to see which
                                 one uses the CPU and memory. The agent reports
-                                only the services you list.
+                                only what you list.
                             </EmptyState>
                         ) : (
                             <DataTable

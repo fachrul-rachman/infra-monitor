@@ -1,0 +1,15 @@
+[Unit]
+Description=List running Docker container names for the Infra Monitor agent
+
+[Service]
+Type=oneshot
+# Runs as root only to ask Docker for names and IDs. The agent reads the resulting file and never touches Docker.
+UMask=0022
+ExecStart=/usr/bin/sh -c '/usr/bin/docker ps --no-trunc --format "{{.Names}} {{.ID}}" > /run/infra-monitor-containers.tmp && /usr/bin/mv /run/infra-monitor-containers.tmp /run/infra-monitor-containers'
+TimeoutStartSec=20s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
