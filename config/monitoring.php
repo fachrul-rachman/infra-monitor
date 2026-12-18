@@ -8,6 +8,8 @@ return [
     'freshness_minutes' => 15,
     'confirmation_count' => 2,
     'retention_days' => 30,
+    // History tables show only this many recent days. Older rows stay stored until retention removes them.
+    'history_days' => 3,
     'incident_retention_days' => 90,
     'discord_enabled' => (bool) env('DISCORD_ALERTS_ENABLED', false),
     'discord_webhook' => env('DISCORD_WEBHOOK_URL', ''),

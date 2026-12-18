@@ -26,6 +26,19 @@ export function formatTime(
     return format.format(new Date(value)) + (jakarta ? ' WIB' : '');
 }
 
+const shortFormat = new Intl.DateTimeFormat('en-GB', {
+    timeZone: OPERATING_ZONE,
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+});
+
+/** A compact time for chart axes, such as "15 Dec, 08:00". */
+export function formatShort(seconds: number): string {
+    return shortFormat.format(new Date(seconds * 1000));
+}
+
 /** "3 minutes ago" within a day, the absolute time after that. */
 export function formatRelative(value: string, now: number): string {
     const seconds = Math.round((new Date(value).getTime() - now) / 1000);

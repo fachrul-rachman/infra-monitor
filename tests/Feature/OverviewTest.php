@@ -2,6 +2,7 @@
 
 use App\Models\Application;
 use App\Models\BackupDefinition;
+use App\Models\ExternalObservation;
 use App\Models\Incident;
 use App\Models\Server;
 use App\Models\User;
@@ -99,4 +100,34 @@ it('sends the same health value to the server and backup lists', function (): vo
         ->where('servers.data.0.health', 'warning'));
     $this->get('/backups')->assertInertia(fn (AssertableInertia $page) => $page
         ->where('backups.data.0.health', 'critical'));
+});
+
+it('gives each asset a card with what it needs at a glance, most urgent first', function (): void {
+    overviewAdmin();
+    config(['monitoring.live_checks_enabled' => true]);
+    overviewServer('Fresh server', 0);
+    overviewServer('Stale server', 10);
+    overviewServer('Unconfigured server', null);
+    $server = Server::query()->where('name', 'Fresh server')->sole();
+    $application = Application::query()->create(['name' => 'Portal', 'environment' => 'Production', 'url' => 'https://portal.example.com', 'server_id' => $server->id]);
+    ExternalObservation::query()->forceCreate([
+        'application_id' => $application->id, 'generation' => 1, 'scheduled_at' => now(), 'checked_at' => now(),
+        'outcome' => 'ok', 'http_status' => 200, 'latency_ms' => 338, 'streak' => 2, 'confirmed_status' => 'healthy',
+    ]);
+    foreach (['web.service' => [1000, 100], 'queue.service' => [500, 50], 'idle.service' => [null, null]] as $unit => [$cpu, $memory]) {
+        $component = $server->components()->create(['unit' => $unit, 'application_id' => $application->id]);
+        $component->samples()->create(['observed_at' => now(), 'cpu_usec' => 0, 'memory_bytes' => $memory, 'cpu' => $cpu]);
+    }
+    overviewBackup('Good backup', 'succeeded');
+
+    $this->get('/')->assertInertia(fn (AssertableInertia $page) => $page
+        ->where('cards.servers', fn ($servers) => collect($servers)->pluck('name')->all() === ['Stale server', 'Unconfigured server', 'Fresh server'])
+        ->where('cards.servers.2.usage.metrics.cpu', ['value' => 1000, 'level' => 'healthy'])
+        ->where('cards.servers.1.usage', null)
+        ->where('cards.applications.0.latency_ms', 338)
+        ->where('cards.applications.0.http_status', 200)
+        ->where('cards.applications.0.usage', ['cpu' => 1500, 'memory_bytes' => 150])
+        ->where('cards.backups.0.last.outcome', 'succeeded')
+        ->where('cards.backups.0.timezone', 'UTC')
+        ->has('cards.backups.0.next_run'));
 });

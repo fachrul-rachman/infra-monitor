@@ -5,10 +5,14 @@ namespace App\Http\Controllers;
 use App\Models\Application;
 use App\Models\BackupDefinition;
 use App\Models\Server;
+use App\Models\ServerComponent;
 use App\Monitoring\AssetHealth;
+use App\Monitoring\BackupSchedule;
 use App\Monitoring\ExternalCheckStatus;
 use App\Monitoring\Health;
 use App\Monitoring\SecurityCoverage;
+use App\Monitoring\ServerComponents;
+use App\Monitoring\ServerResources;
 use App\Support\FoundationHealth;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -30,7 +34,7 @@ final class OverviewController extends Controller
         $groups = ['applications' => [], 'servers' => [], 'backups' => []];
 
         $applications = Application::query()->whereNull('archived_at')
-            ->with(['latestExternalObservation', 'activeIncident'])->get();
+            ->with(['latestExternalObservation', 'activeIncident', 'components.latestSample'])->get();
         foreach ($applications as $application) {
             $monitor = $checks->summarize($application);
             $groups['applications'][] = [
@@ -47,13 +51,61 @@ final class OverviewController extends Controller
             ];
         }
 
-        foreach (BackupDefinition::query()->whereNull('archived_at')->get() as $backup) {
+        $backups = BackupDefinition::query()->whereNull('archived_at')->get();
+        foreach ($backups as $backup) {
             $status = AssetHealth::backupStatus($backup, $now);
             $groups['backups'][] = [
                 'kind' => 'backup', 'id' => $backup->id, 'name' => $backup->name,
                 'health' => AssetHealth::backup($status), 'detail' => ['label' => $status],
             ];
         }
+
+        $byUrgency = static fn (array $a, array $b): int => [Health::from($a['health'])->urgency(), $a['name']]
+            <=> [Health::from($b['health'])->urgency(), $b['name']];
+        $cards = [
+            'servers' => $servers->map(static fn (Server $server): array => [
+                'id' => $server->id, 'name' => $server->name, 'environment' => $server->environment,
+                'health' => AssetHealth::server($server)->value, 'status' => AssetHealth::serverStatus($server),
+                'usage' => ServerResources::usage($server->latestReport),
+            ])->all(),
+            'applications' => $applications->map(static function (Application $application) use ($checks, $now): array {
+                $monitor = $checks->summarize($application);
+                $last = $application->latestExternalObservation;
+                $current = $last !== null && $last->generation === $application->external_check_generation;
+                $running = $application->components->map(static fn (ServerComponent $component): array => ServerComponents::summary($component, $now))
+                    ->where('state', 'running');
+                $withCpu = $running->whereNotNull('cpu');
+
+                return [
+                    'id' => $application->id, 'name' => $application->name, 'environment' => $application->environment,
+                    'health' => $monitor['status'], 'monitor' => $monitor,
+                    'latency_ms' => $current ? $last->latency_ms : null,
+                    'http_status' => $current ? $last->http_status : null,
+                    'usage' => $running->isEmpty() ? null : [
+                        'cpu' => $withCpu->isEmpty() ? null : (int) $withCpu->sum('cpu'),
+                        'memory_bytes' => (int) $running->sum('memory_bytes'),
+                    ],
+                ];
+            })->all(),
+            'backups' => $backups->map(static function (BackupDefinition $backup) use ($now): array {
+                $status = AssetHealth::backupStatus($backup, $now);
+                $run = $backup->runs()->whereNotNull('outcome')->orderByDesc('finished_at')->first();
+
+                return [
+                    'id' => $backup->id, 'name' => $backup->name, 'environment' => $backup->environment,
+                    'health' => AssetHealth::backup($status)->value, 'status' => $status, 'timezone' => $backup->timezone,
+                    'last' => $run === null ? null : [
+                        'outcome' => $run->outcome, 'finished_at' => $run->finished_at?->toIso8601String(),
+                        'size_bytes' => $run->size_bytes, 'manual' => $run->scheduled_for === null,
+                    ],
+                    'next_run' => $backup->token_hash === null ? null : BackupSchedule::nextAfter($backup, $now)->toIso8601String(),
+                ];
+            })->all(),
+        ];
+        foreach ($cards as &$group) {
+            usort($group, $byUrgency);
+        }
+        unset($group);
 
         $zero = ['healthy' => 0, 'warning' => 0, 'critical' => 0, 'unknown' => 0];
         $counts = array_map(
@@ -73,6 +125,7 @@ final class OverviewController extends Controller
         return Inertia::render('overview', [
             'health' => $foundation->checks(),
             'security' => $security->summary(),
+            'cards' => $cards,
             'counts' => $counts,
             'attention' => array_map(static fn (array $asset): array => [
                 'kind' => $asset['kind'], 'id' => $asset['id'], 'name' => $asset['name'],

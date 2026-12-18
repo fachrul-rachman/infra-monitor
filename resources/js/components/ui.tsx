@@ -182,7 +182,14 @@ export function Button({
 export type Pages = {
     prev_page_url: string | null;
     next_page_url: string | null;
+    current_page?: number;
+    last_page?: number;
 };
+
+/** Says that a history table is limited to recent days, so a short list is not a mystery. */
+export function HistoryWindow({ days }: { days: number }) {
+    return <span className="text-fg-3">Last {days} days</span>;
+}
 
 export type Paginated<T> = Pages & { data: T[] };
 
@@ -217,6 +224,12 @@ export function Pagination({
                     {previous}
                 </Link>
             )}
+            {page.current_page !== undefined &&
+                page.last_page !== undefined && (
+                    <span className="self-center px-2 text-fg-3 tabular-nums">
+                        Page {page.current_page} of {page.last_page}
+                    </span>
+                )}
             {page.next_page_url && (
                 <Link
                     href={page.next_page_url}

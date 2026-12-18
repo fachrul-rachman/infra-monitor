@@ -4,6 +4,9 @@ import type { FormEvent } from 'react';
 import AdminLayout from '../components/admin-layout';
 import { ServerConnectSteps } from '../components/connect-steps';
 import ExternalCheckStatus from '../components/external-check-status';
+import { percent } from '../components/meter';
+import TimeChart from '../components/time-chart';
+import type { Series } from '../components/time-chart';
 import type { ExternalMonitor } from '../components/external-check-status';
 import { ArchiveIcon, EditIcon, PlusIcon } from '../components/icons';
 import {
@@ -14,6 +17,7 @@ import {
     IconButton,
     Modal,
     PageHeader,
+    HistoryWindow,
     Pagination,
     Panel,
     RelativeTime,
@@ -186,6 +190,9 @@ export default function Server({
     usage: current,
     services,
     applicationOptions,
+    historyDays,
+    series,
+    limits,
     reports,
     incidents,
 }: {
@@ -205,6 +212,12 @@ export default function Server({
     usage: Usage | null;
     services: TrackedService[];
     applicationOptions: { id: number; name: string }[];
+    historyDays: number;
+    series: Series<Record<'cpu' | 'memory' | 'disk', number | null>>;
+    limits: Record<
+        'cpu' | 'memory' | 'disk',
+        { warning: number; critical: number }
+    >;
     reports: Paginated<Report>;
     incidents: Incident[];
 }) {
@@ -214,6 +227,7 @@ export default function Server({
             'applications',
             'usage',
             'services',
+            'series',
             'reports',
             'incidents',
         ],
@@ -299,33 +313,46 @@ export default function Server({
                 )}
                 {current && (
                     <Panel
-                        title="Current usage"
+                        title="Usage"
                         actions={
-                            <span className="text-fg-3">
-                                Reported{' '}
-                                <RelativeTime value={current.observed_at} />
+                            <span className="flex flex-wrap gap-x-4 text-fg-3">
+                                <span>
+                                    Reported{' '}
+                                    <RelativeTime value={current.observed_at} />
+                                </span>
+                                <HistoryWindow days={historyDays} />
                             </span>
                         }
                     >
-                        <dl className="grid grid-cols-1 gap-6 sm:grid-cols-3">
+                        <div className="grid gap-8 lg:grid-cols-3">
                             {(['cpu', 'memory', 'disk'] as const).map(
                                 (metric) => {
                                     const reading = current.metrics[metric];
+                                    const limit = limits[metric];
+                                    const peak = series.points.reduce(
+                                        (max, point) =>
+                                            Math.max(max, point[metric] ?? 0),
+                                        0,
+                                    );
 
                                     return (
                                         <div
                                             key={metric}
-                                            className="grid content-start gap-2"
+                                            className="grid min-w-0 content-start gap-3"
                                         >
-                                            <dt className="text-fg-2">
-                                                {metricNames[metric]}
-                                            </dt>
-                                            <dd className="font-mono text-4xl leading-10 tabular-nums">
-                                                {reading.value === null
-                                                    ? '—'
-                                                    : reading.value / 100 + '%'}
-                                            </dd>
-                                            <dd>
+                                            <div className="flex items-start justify-between gap-3">
+                                                <div>
+                                                    <h3 className="text-fg-2">
+                                                        {metricNames[metric]}
+                                                    </h3>
+                                                    <p className="font-mono text-4xl leading-10 tabular-nums">
+                                                        {reading.value === null
+                                                            ? '—'
+                                                            : percent(
+                                                                  reading.value,
+                                                              )}
+                                                    </p>
+                                                </div>
                                                 <StatusBadge
                                                     status={reading.level}
                                                     label={
@@ -334,12 +361,65 @@ export default function Server({
                                                         ]
                                                     }
                                                 />
-                                            </dd>
+                                            </div>
+                                            <TimeChart
+                                                series={series}
+                                                value={metric}
+                                                domain={[0, 10000]}
+                                                marks={[
+                                                    {
+                                                        value: limit.warning,
+                                                        tone: 'warn',
+                                                    },
+                                                    {
+                                                        value: limit.critical,
+                                                        tone: 'crit',
+                                                    },
+                                                ]}
+                                                format={(value) =>
+                                                    percent(value)
+                                                }
+                                                label={
+                                                    metricNames[metric] +
+                                                    ' over the last ' +
+                                                    historyDays +
+                                                    ' days. Now ' +
+                                                    (reading.value === null
+                                                        ? 'unavailable'
+                                                        : percent(
+                                                              reading.value,
+                                                          )) +
+                                                    ', peak ' +
+                                                    percent(peak) +
+                                                    ', warning at ' +
+                                                    percent(limit.warning) +
+                                                    ', critical at ' +
+                                                    percent(limit.critical) +
+                                                    '.'
+                                                }
+                                            />
+                                            <p className="text-fg-3">
+                                                <span className="text-warn">
+                                                    Warning{' '}
+                                                    {percent(limit.warning)}
+                                                </span>
+                                                {' · '}
+                                                <span className="text-crit">
+                                                    Critical{' '}
+                                                    {percent(limit.critical)}
+                                                </span>
+                                            </p>
                                         </div>
                                     );
                                 },
                             )}
-                        </dl>
+                        </div>
+                        <p className="mt-6 text-fg-3">
+                            Dashed lines mark the limits. Each point is the
+                            highest reading in 15 minutes, so short spikes stay
+                            visible. A break in a line means the agent did not
+                            report.
+                        </p>
                     </Panel>
                 )}
                 {server.status !== 'Archived' && (
@@ -529,9 +609,19 @@ export default function Server({
                         />
                     </Panel>
                 )}
-                <Panel title="Report history" flush>
+                <Panel
+                    title="Report history"
+                    flush
+                    actions={<HistoryWindow days={historyDays} />}
+                >
                     {reports.data.length === 0 ? (
-                        <EmptyState title="No agent reports yet" />
+                        <EmptyState
+                            title={
+                                'No agent reports in the last ' +
+                                historyDays +
+                                ' days'
+                            }
+                        />
                     ) : (
                         <DataTable
                             caption="Agent report history"

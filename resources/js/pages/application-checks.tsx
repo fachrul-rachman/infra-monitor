@@ -6,6 +6,7 @@ import type { MonitoredApplication } from '../components/external-check-status';
 import {
     DataTable,
     EmptyState,
+    HistoryWindow,
     PageHeader,
     Pagination,
     Panel,
@@ -14,6 +15,8 @@ import {
 } from '../components/ui';
 import type { Pages } from '../components/ui';
 import type { Column, Status } from '../components/ui';
+import TimeChart, { StatusStrip } from '../components/time-chart';
+import type { Series } from '../components/time-chart';
 import { formatBytes } from '../lib/incident';
 import { formatTime } from '../lib/time';
 import type { TrackedService } from './server';
@@ -96,6 +99,7 @@ function SignalPanel<T extends { id: number }>({
     rows,
     pages,
     pagesLabel,
+    days,
 }: {
     title: string;
     status: string;
@@ -104,6 +108,7 @@ function SignalPanel<T extends { id: number }>({
     rows: T[];
     pages: Pages;
     pagesLabel: string;
+    days: number;
 }) {
     if (rows.length === 0) {
         return (
@@ -117,7 +122,12 @@ function SignalPanel<T extends { id: number }>({
         <Panel
             title={title}
             flush
-            actions={<span className="text-fg-2">{status}</span>}
+            actions={
+                <span className="flex flex-wrap gap-x-4">
+                    <span className="text-fg-2">{status}</span>
+                    <HistoryWindow days={days} />
+                </span>
+            }
         >
             <DataTable
                 caption={caption}
@@ -144,6 +154,9 @@ export default function ApplicationChecks({
     heartbeat,
     internalChecks,
     resources,
+    historyDays,
+    series,
+    slowMs,
 }: {
     application: MonitoredApplication & {
         server: { id: number; name: string } | null;
@@ -153,6 +166,9 @@ export default function ApplicationChecks({
     freshnessMinutes: number;
     heartbeat: Heartbeat;
     internalChecks: InternalChecks;
+    historyDays: number;
+    series: Series<Record<'latency_ms' | 'severity', number | null>>;
+    slowMs: number;
     resources: (Omit<TrackedService, 'application'> & { server: string })[];
 }) {
     usePoll(30_000, {
@@ -162,6 +178,7 @@ export default function ApplicationChecks({
             'heartbeat',
             'internalChecks',
             'resources',
+            'series',
         ],
     });
 
@@ -317,6 +334,62 @@ export default function ApplicationChecks({
                     </dl>
                 </Panel>
 
+                {series.points.length > 0 && (
+                    <Panel
+                        title="Response time"
+                        actions={<HistoryWindow days={historyDays} />}
+                    >
+                        <TimeChart
+                            series={series}
+                            value="latency_ms"
+                            domain={[
+                                0,
+                                Math.max(
+                                    slowMs,
+                                    ...series.points.map(
+                                        (point) => point.latency_ms ?? 0,
+                                    ),
+                                ) * 1.1,
+                            ]}
+                            marks={[{ value: slowMs, tone: 'warn' }]}
+                            format={(value) => Math.round(value) + ' ms'}
+                            label={
+                                'Response time over the last ' +
+                                historyDays +
+                                ' days. Slowest ' +
+                                Math.max(
+                                    0,
+                                    ...series.points.map(
+                                        (point) => point.latency_ms ?? 0,
+                                    ),
+                                ) +
+                                ' ms, slow above ' +
+                                slowMs +
+                                ' ms.'
+                            }
+                        />
+                        <div className="mt-3">
+                            <StatusStrip
+                                series={series}
+                                label={
+                                    series.points.filter(
+                                        (point) => (point.severity ?? 0) >= 2,
+                                    ).length +
+                                    ' of ' +
+                                    series.points.length +
+                                    ' 15-minute periods had a warning or critical status.'
+                                }
+                            />
+                            <p className="mt-2 text-fg-3">
+                                Line: slowest response in each 15 minutes,
+                                dashed above {slowMs} ms is slow. Strip: worst
+                                status in each 15 minutes (green healthy, yellow
+                                warning, red critical).
+                            </p>
+                        </div>
+                    </Panel>
+                )}
+
                 {resources.length > 0 && (
                     <Panel title="Resource usage" flush>
                         <DataTable
@@ -393,6 +466,7 @@ export default function ApplicationChecks({
                             rows={heartbeat.history.data}
                             pages={heartbeat.history}
                             pagesLabel="Heartbeat history pages"
+                            days={historyDays}
                         />
                         <SignalPanel
                             title="Laravel internal checks"
@@ -402,13 +476,24 @@ export default function ApplicationChecks({
                             rows={internalChecks.history.data}
                             pages={internalChecks.history}
                             pagesLabel="Internal check history pages"
+                            days={historyDays}
                         />
                     </>
                 )}
 
-                <Panel title="Check history" flush>
+                <Panel
+                    title="Check history"
+                    flush
+                    actions={<HistoryWindow days={historyDays} />}
+                >
                     {history.data.length === 0 ? (
-                        <EmptyState title="No external check results yet">
+                        <EmptyState
+                            title={
+                                'No external check results in the last ' +
+                                historyDays +
+                                ' days'
+                            }
+                        >
                             Results appear after the first scheduled check.
                         </EmptyState>
                     ) : (

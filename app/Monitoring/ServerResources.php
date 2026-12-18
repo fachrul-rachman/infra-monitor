@@ -4,6 +4,7 @@ namespace App\Monitoring;
 
 use App\Models\Incident;
 use App\Models\Server;
+use App\Models\ServerReport;
 use Carbon\CarbonImmutable;
 
 /**
@@ -35,6 +36,25 @@ final class ServerResources
         $limits = config()->array('monitoring.resources.'.$metric);
 
         return ['warning' => (int) $limits['warning'], 'critical' => (int) $limits['critical']];
+    }
+
+    /**
+     * The latest reading of each resource and how it compares with the limits.
+     *
+     * @return array{observed_at: string, metrics: array<string, array{value: int|null, level: string}>}|null
+     */
+    public static function usage(?ServerReport $report): ?array
+    {
+        if ($report === null) {
+            return null;
+        }
+
+        return [
+            'observed_at' => $report->observed_at->toIso8601String(),
+            'metrics' => collect(self::METRICS)->mapWithKeys(static fn (string $metric): array => [
+                $metric => ['value' => $report->{$metric}, 'level' => self::level($metric, $report->{$metric})->value],
+            ])->all(),
+        ];
     }
 
     /** Call inside the transaction that accepted a new report, with the server row locked. */

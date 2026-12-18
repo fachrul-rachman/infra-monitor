@@ -12,6 +12,7 @@ use App\Monitoring\ExternalCheckStatus;
 use App\Monitoring\IncidentLifecycle;
 use App\Monitoring\ServerComponents;
 use App\Monitoring\ServerResources;
+use App\Monitoring\TimeSeries;
 use App\Support\AdminAccount;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
@@ -57,18 +58,22 @@ final class ServerController extends Controller
                 'status' => AssetHealth::serverStatus($server),
                 'health' => AssetHealth::server($server)->value,
             ],
-            'reports' => $server->reports()->latest('observed_at')->latest('id')->simplePaginate(25)->through(
-                static fn (ServerReport $report): array => [
-                    'id' => $report->report_id,
-                    'observed_at' => $report->observed_at->toIso8601String(),
-                    'agent_version' => $report->agent_version,
-                    'cpu' => $report->cpu,
-                    'memory' => $report->memory,
-                    'disk' => $report->disk,
-                    'permission_denied' => $report->permission_denied,
-                ],
-            ),
-            'usage' => $this->usage($server->latestReport()->first()),
+            'historyDays' => config()->integer('monitoring.history_days'),
+            'reports' => $server->reports()->where('observed_at', '>=', now()->subDays(config()->integer('monitoring.history_days')))
+                ->latest('observed_at')->latest('id')->paginate(50)->through(
+                    static fn (ServerReport $report): array => [
+                        'id' => $report->report_id,
+                        'observed_at' => $report->observed_at->toIso8601String(),
+                        'agent_version' => $report->agent_version,
+                        'cpu' => $report->cpu,
+                        'memory' => $report->memory,
+                        'disk' => $report->disk,
+                        'permission_denied' => $report->permission_denied,
+                    ],
+                ),
+            'usage' => ServerResources::usage($server->latestReport()->first()),
+            'series' => $this->series($server),
+            'limits' => collect(ServerResources::METRICS)->mapWithKeys(static fn (string $metric): array => [$metric => ServerResources::limits($metric)])->all(),
             'services' => $server->components()->with(['latestSample', 'application:id,name'])->orderBy('unit')->get()
                 ->map(static fn (ServerComponent $component): array => [
                     ...ServerComponents::summary($component, now()->toImmutable()),
@@ -88,22 +93,20 @@ final class ServerController extends Controller
     }
 
     /**
-     * The latest reading of each resource and how it compares with the limits.
+     * Three days of readings as 15-minute maximums, for the usage charts.
      *
-     * @return array{observed_at: string, metrics: array<string, array{value: int|null, level: string}>}|null
+     * @return array{since: int, until: int, bucket: int, points: list<array<string, int|null>>}
      */
-    private function usage(?ServerReport $report): ?array
+    private function series(Server $server): array
     {
-        if ($report === null) {
-            return null;
-        }
+        $since = now()->subDays(config()->integer('monitoring.history_days'))->toImmutable();
 
-        return [
-            'observed_at' => $report->observed_at->toIso8601String(),
-            'metrics' => collect(ServerResources::METRICS)->mapWithKeys(static fn (string $metric): array => [
-                $metric => ['value' => $report->{$metric}, 'level' => ServerResources::level($metric, $report->{$metric})->value],
-            ])->all(),
-        ];
+        return TimeSeries::chart($since, TimeSeries::maxPerBucket(
+            DB::table('server_reports')->where('server_id', $server->id)->where('observed_at', '>=', $since)
+                ->orderBy('observed_at')->get(['observed_at', ...ServerResources::METRICS]),
+            'observed_at',
+            ServerResources::METRICS,
+        ));
     }
 
     public function store(Request $request): RedirectResponse
