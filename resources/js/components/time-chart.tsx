@@ -11,6 +11,9 @@ export type Series<T> = {
     points: (T & { t: number })[];
 };
 
+type Row = Series<Record<string, number | null>>;
+
+/** A limit. The zone from this value up to the next limit (or the top) is tinted in its tone. */
 export type ChartMark = { value: number; tone: 'warn' | 'crit' };
 
 const WIDTH = 1000;
@@ -23,11 +26,99 @@ const strokeTone = {
     crit: 'stroke-crit',
 } as const;
 
+const bandTone = { warn: 'fill-warn/10', crit: 'fill-crit/15' } as const;
+const dotTone = {
+    base: 'bg-fg-2',
+    warn: 'bg-warn',
+    crit: 'bg-crit',
+} as const;
+
 type Tone = keyof typeof strokeTone;
 
+function scales(series: Row, domain: [number, number]) {
+    const span = series.until - series.since;
+
+    return {
+        x: (t: number) => ((t - series.since) / span) * WIDTH,
+        y: (v: number) =>
+            HEIGHT -
+            PAD -
+            ((Math.min(Math.max(v, domain[0]), domain[1]) - domain[0]) /
+                (domain[1] - domain[0])) *
+                (HEIGHT - 2 * PAD),
+    };
+}
+
+/** The tone of a reading: the highest limit it has reached. */
+function toneOf(value: number, marks: ChartMark[]): Tone {
+    return marks.reduce<Tone>(
+        (tone, mark) =>
+            value >= mark.value && (tone === 'base' || mark.tone === 'crit')
+                ? mark.tone
+                : tone,
+        'base',
+    );
+}
+
 /**
- * A line over time, drawn as plain SVG. The line takes the color of the limit it has crossed, a break
- * in the line is a break in reporting, and dashed lines mark the limits. Hover or touch shows the
+ * The polylines of a series. Neighbouring readings are joined unless a bucket or more is missing between
+ * them, so a gap in reporting is a gap in the line. A line changes color where it crosses a limit.
+ */
+function buildLines(
+    series: Row,
+    value: string,
+    domain: [number, number],
+    marks: ChartMark[],
+) {
+    const { x, y } = scales(series, domain);
+    const points = series.points.filter(
+        (point) => typeof point[value] === 'number',
+    );
+    const lines: { tone: Tone; path: string }[] = [];
+
+    points.forEach((point, index) => {
+        const here = point[value] as number;
+        const before = points[index - 1];
+        const joined =
+            before !== undefined && point.t - before.t <= series.bucket * 1.5;
+        const start = joined ? before : point;
+        const tone = toneOf(
+            joined ? Math.max(here, before[value] as number) : here,
+            marks,
+        );
+        const a = `${x(start.t + series.bucket / 2).toFixed(1)},${y(start[value] as number).toFixed(1)}`;
+        const b = `${(x(point.t + series.bucket / 2) + (joined ? 0 : 3)).toFixed(1)},${y(here).toFixed(1)}`;
+        const last = lines[lines.length - 1];
+        if (joined && last !== undefined && last.tone === tone) {
+            last.path += ' ' + b;
+        } else {
+            lines.push({ tone, path: a + ' ' + b });
+        }
+    });
+
+    return { lines, points };
+}
+
+function Lines({ lines }: { lines: { tone: Tone; path: string }[] }) {
+    return lines.map((line, index) => (
+        <polyline
+            key={index}
+            points={line.path}
+            fill="none"
+            strokeWidth={1.5}
+            strokeLinejoin="round"
+            strokeLinecap="round"
+            className={cn(
+                '[vector-effect:non-scaling-stroke]',
+                strokeTone[line.tone],
+            )}
+        />
+    ));
+}
+
+/**
+ * A line over time, drawn as plain SVG. Tinted zones mark the limits, the line takes the color of the
+ * limit it has crossed, and a break in the line is a break in reporting. Hover or touch shows the
  * nearest reading. The chart is an image for assistive technology, so `label` must carry the facts.
  */
 export default function TimeChart({
@@ -38,7 +129,7 @@ export default function TimeChart({
     format,
     label,
 }: {
-    series: Series<Record<string, number | null>>;
+    series: Row;
     /** The column to draw. */
     value: string;
     domain: [number, number];
@@ -48,45 +139,9 @@ export default function TimeChart({
 }) {
     const [hover, setHover] = useState<number | null>(null);
     const span = series.until - series.since;
-    const x = (t: number) => ((t - series.since) / span) * WIDTH;
-    const y = (v: number) =>
-        HEIGHT -
-        PAD -
-        ((Math.min(Math.max(v, domain[0]), domain[1]) - domain[0]) /
-            (domain[1] - domain[0])) *
-            (HEIGHT - 2 * PAD);
-    const toneOf = (v: number): Tone =>
-        marks.reduce<Tone>(
-            (tone, mark) =>
-                v >= mark.value && (tone === 'base' || mark.tone === 'crit')
-                    ? mark.tone
-                    : tone,
-            'base',
-        );
-
-    const points = series.points.filter(
-        (point) => typeof point[value] === 'number',
-    );
-    // Neighbouring readings are joined unless a bucket or more is missing between them.
-    const lines: { tone: Tone; path: string }[] = [];
-    points.forEach((point, index) => {
-        const here = point[value] as number;
-        const before = points[index - 1];
-        const joined =
-            before !== undefined && point.t - before.t <= series.bucket * 1.5;
-        const tone = toneOf(
-            joined ? Math.max(here, before[value] as number) : here,
-        );
-        const start = joined && before ? before : point;
-        const a = `${x(start.t + series.bucket / 2).toFixed(1)},${y(start[value] as number).toFixed(1)}`;
-        const b = `${(x(point.t + series.bucket / 2) + (joined ? 0 : 3)).toFixed(1)},${y(here).toFixed(1)}`;
-        const last = lines[lines.length - 1];
-        if (joined && last !== undefined && last.tone === tone) {
-            last.path += ' ' + b;
-        } else {
-            lines.push({ tone, path: a + ' ' + b });
-        }
-    });
+    const { x, y } = scales(series, domain);
+    const { lines, points } = buildLines(series, value, domain, marks);
+    const sorted = [...marks].sort((a, b) => a.value - b.value);
 
     function move(event: PointerEvent<HTMLDivElement>) {
         const box = event.currentTarget.getBoundingClientRect();
@@ -121,48 +176,40 @@ export default function TimeChart({
                     aria-label={label}
                     viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
                     preserveAspectRatio="none"
-                    className="h-40 w-full"
+                    className="h-44 w-full"
                 >
-                    {[0, 0.5, 1].map((share) => (
-                        <line
-                            key={share}
-                            x1={0}
-                            x2={WIDTH}
-                            y1={y(domain[0] + share * (domain[1] - domain[0]))}
-                            y2={y(domain[0] + share * (domain[1] - domain[0]))}
-                            className="stroke-line [vector-effect:non-scaling-stroke]"
-                            strokeWidth={1}
-                        />
-                    ))}
-                    {marks.map((mark) => (
-                        <line
-                            key={mark.tone}
-                            x1={0}
-                            x2={WIDTH}
-                            y1={y(mark.value)}
-                            y2={y(mark.value)}
-                            strokeDasharray="4 4"
-                            strokeWidth={1}
-                            className={cn(
-                                'opacity-70 [vector-effect:non-scaling-stroke]',
-                                strokeTone[mark.tone],
-                            )}
-                        />
-                    ))}
-                    {lines.map((line, index) => (
-                        <polyline
-                            key={index}
-                            points={line.path}
-                            fill="none"
-                            strokeWidth={1.5}
-                            strokeLinejoin="round"
-                            strokeLinecap="round"
-                            className={cn(
-                                '[vector-effect:non-scaling-stroke]',
-                                strokeTone[line.tone],
-                            )}
-                        />
-                    ))}
+                    {sorted.map((mark, index) => {
+                        const top = y(sorted[index + 1]?.value ?? domain[1]);
+
+                        return (
+                            <rect
+                                key={mark.tone}
+                                x={0}
+                                y={top}
+                                width={WIDTH}
+                                height={y(mark.value) - top}
+                                className={bandTone[mark.tone]}
+                            />
+                        );
+                    })}
+                    {[0, 0.5, 1].map((share) => {
+                        const at = y(
+                            domain[0] + share * (domain[1] - domain[0]),
+                        );
+
+                        return (
+                            <line
+                                key={share}
+                                x1={0}
+                                x2={WIDTH}
+                                y1={at}
+                                y2={at}
+                                className="stroke-line [vector-effect:non-scaling-stroke]"
+                                strokeWidth={1}
+                            />
+                        );
+                    })}
+                    <Lines lines={lines} />
                 </svg>
                 <span
                     aria-hidden="true"
@@ -203,21 +250,65 @@ export default function TimeChart({
                     </>
                 )}
             </div>
-            <Axis series={series} />
+            <div
+                aria-hidden="true"
+                className="mt-1 flex justify-between text-xs text-fg-3 tabular-nums"
+            >
+                <span>{formatShort(series.since)}</span>
+                <span>{formatShort((series.since + series.until) / 2)}</span>
+                <span>Now</span>
+            </div>
         </div>
     );
 }
 
-/** Three times under a chart: the start of the window, its middle and now. */
-function Axis({ series }: { series: Series<unknown> }) {
+/**
+ * A small version of TimeChart for a card: just the line and a dot on the latest reading. The dot is left
+ * out when the latest reading is old, so a silent source does not look alive.
+ */
+export function Sparkline({
+    series,
+    value,
+    domain,
+    marks = [],
+    label,
+}: {
+    series: Row;
+    value: string;
+    domain: [number, number];
+    marks?: ChartMark[];
+    label: string;
+}) {
+    const { x, y } = scales(series, domain);
+    const { lines, points } = buildLines(series, value, domain, marks);
+    const last = points[points.length - 1];
+    const live =
+        last !== undefined && series.until - last.t <= series.bucket * 2;
+
     return (
-        <div
-            aria-hidden="true"
-            className="mt-1 flex justify-between text-xs text-fg-3 tabular-nums"
-        >
-            <span>{formatShort(series.since)}</span>
-            <span>{formatShort((series.since + series.until) / 2)}</span>
-            <span>Now</span>
+        <div role="img" aria-label={label} className="relative h-10 w-full">
+            <svg
+                aria-hidden="true"
+                viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+                preserveAspectRatio="none"
+                className="h-full w-full"
+            >
+                <Lines lines={lines} />
+            </svg>
+            {live && (
+                <span
+                    aria-hidden="true"
+                    className={cn(
+                        'absolute size-2 -translate-1/2 rounded-full',
+                        dotTone[toneOf(last[value] as number, marks)],
+                    )}
+                    style={{
+                        left:
+                            (x(last.t + series.bucket / 2) / WIDTH) * 100 + '%',
+                        top: (y(last[value] as number) / HEIGHT) * 100 + '%',
+                    }}
+                />
+            )}
         </div>
     );
 }
@@ -231,14 +322,16 @@ const stripTone = [
 
 /**
  * One cell per bucket, colored by the worst status in it (0 healthy, 1 unknown, 2 warning, 3 critical).
- * It lines up with a TimeChart of the same window, so a spike and a failure can be read together.
+ * It lines up with a chart of the same window, so a spike and a failure can be read together.
  */
 export function StatusStrip({
     series,
     label,
+    className,
 }: {
-    series: Series<Record<string, number | null>>;
+    series: Row;
     label: string;
+    className?: string;
 }) {
     const span = series.until - series.since;
 
@@ -248,7 +341,7 @@ export function StatusStrip({
             aria-label={label}
             viewBox={`0 0 ${WIDTH} 10`}
             preserveAspectRatio="none"
-            className="h-2.5 w-full rounded bg-page"
+            className={cn('h-2.5 w-full rounded bg-page', className)}
         >
             {series.points.map((point) => (
                 <rect

@@ -17,6 +17,28 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(report["resources"], {"cpu": 123, "memory": None, "disk": 567})
         self.assertEqual(report["permission_denied"], ["memory"])
 
+    def test_cpu_is_the_average_since_the_previous_run(self):
+        with tempfile.TemporaryDirectory() as state, patch.object(agent, "cpu_sample", return_value=-1) as snapshot:
+            counters = iter([(1000, 900), (7000, 6600)])
+            moments = iter([1000.0, 1060.0])
+            with patch.object(agent, "cpu_counters", side_effect=lambda: next(counters)), patch.object(agent.time, "time", side_effect=lambda: next(moments)):
+                self.assertEqual(agent.cpu_usage(state), -1)  # first run: no earlier counters
+                # 6000 ticks passed and 300 of them were busy: 5%
+                self.assertEqual(agent.cpu_usage(state), 500)
+            self.assertEqual(snapshot.call_count, 1)
+
+    def test_cpu_falls_back_to_a_sample_after_a_reboot_or_a_long_gap_or_without_a_state_directory(self):
+        with tempfile.TemporaryDirectory() as state, patch.object(agent, "cpu_sample", return_value=-1) as snapshot:
+            (Path(state) / "cpu").write_text("9000 8000 1000")
+            with patch.object(agent, "cpu_counters", return_value=(500, 400)), patch.object(agent.time, "time", return_value=1060.0):
+                self.assertEqual(agent.cpu_usage(state), -1)  # counters went backwards
+            (Path(state) / "cpu").write_text("100 50 1000")
+            with patch.object(agent, "cpu_counters", return_value=(900, 800)), patch.object(agent.time, "time", return_value=5000.0):
+                self.assertEqual(agent.cpu_usage(state), -1)  # last run too long ago
+            with patch.dict(agent.os.environ, {}, clear=True):
+                self.assertEqual(agent.cpu_usage(), -1)
+            self.assertEqual(snapshot.call_count, 3)
+
     def test_endpoint_disallows_non_https_credentials_and_paths(self):
         self.assertEqual(agent.endpoint_host("https://monitor.example/"), "monitor.example")
         for url in (

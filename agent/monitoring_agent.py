@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 REPORT_PATH = "/api/v1/server-reports"
 CGROUP_ROOT = Path("/sys/fs/cgroup/system.slice")
 # Written every minute by the root-owned infra-monitor-containers timer: one "name id" pair per line.
@@ -22,6 +22,10 @@ UNIT_PATTERN = re.compile(
     r"[A-Za-z0-9:_.@-]{1,93}\.(?:service|scope)|docker:[A-Za-z0-9][A-Za-z0-9_.-]{0,62}"
 )
 CONTAINER_ID = re.compile(r"[a-f0-9]{64}")
+# CPU is the average since the previous run, so the counters of that run are kept here.
+CPU_STATE_NAME = "cpu"
+CPU_MIN_SECONDS = 20
+CPU_MAX_SECONDS = 600
 MAX_SERVICES = 20
 
 
@@ -41,12 +45,45 @@ def cpu_counters():
     return sum(values), values[3] + values[4]
 
 
-def cpu_usage():
+def cpu_sample(seconds):
     total_before, idle_before = cpu_counters()
-    time.sleep(0.25)
+    time.sleep(seconds)
     total_after, idle_after = cpu_counters()
     total = total_after - total_before
     return basis_points(total - (idle_after - idle_before), total)
+
+
+def cpu_usage(state_directory=None):
+    """CPU use averaged over the time since the previous run, so a one-minute timer reports the whole minute.
+
+    A quarter-second snapshot swings between 0% and 100% on an idle host. The first run, a reboot or a
+    run far from the previous one falls back to a one-second sample. The counters are kept in the
+    state directory the systemd unit provides.
+    """
+    directory = state_directory or os.environ.get("STATE_DIRECTORY")
+    if not directory:
+        return cpu_sample(1)
+
+    path = Path(directory) / CPU_STATE_NAME
+    total, idle = cpu_counters()
+    now = time.time()
+    try:
+        before_total, before_idle, before_time = (float(part) for part in path.read_text(encoding="ascii").split())
+    except (OSError, ValueError):
+        before_total = None
+    try:
+        temporary = path.with_name(path.name + ".tmp")
+        temporary.write_text(f"{total} {idle} {now}", encoding="ascii")
+        temporary.replace(path)
+    except OSError:
+        pass
+
+    elapsed = now - before_time if before_total is not None else 0
+    if before_total is None or not CPU_MIN_SECONDS <= elapsed <= CPU_MAX_SECONDS or total <= before_total:
+        return cpu_sample(1)
+
+    delta = total - before_total
+    return basis_points(delta - (idle - before_idle), delta)
 
 
 def memory_usage():

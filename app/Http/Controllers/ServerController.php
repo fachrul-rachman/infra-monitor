@@ -12,8 +12,9 @@ use App\Monitoring\ExternalCheckStatus;
 use App\Monitoring\IncidentLifecycle;
 use App\Monitoring\ServerComponents;
 use App\Monitoring\ServerResources;
-use App\Monitoring\TimeSeries;
+use App\Monitoring\UsageCharts;
 use App\Support\AdminAccount;
+use App\Support\HistoryRange;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -42,8 +43,11 @@ final class ServerController extends Controller
         return Inertia::render('servers', ['servers' => $servers]);
     }
 
-    public function show(Server $server, ExternalCheckStatus $checks): Response
+    public function show(Request $request, Server $server, ExternalCheckStatus $checks): Response
     {
+        $reports = $server->reports();
+        $range = HistoryRange::apply($reports, 'observed_at', $request);
+
         return Inertia::render('server', [
             'applications' => $server->applications()->whereNull('archived_at')
                 ->with(['latestExternalObservation', 'activeIncident'])->orderBy('name')->get()
@@ -59,20 +63,20 @@ final class ServerController extends Controller
                 'health' => AssetHealth::server($server)->value,
             ],
             'historyDays' => config()->integer('monitoring.history_days'),
-            'reports' => $server->reports()->where('observed_at', '>=', now()->subDays(config()->integer('monitoring.history_days')))
-                ->latest('observed_at')->latest('id')->paginate(50)->through(
-                    static fn (ServerReport $report): array => [
-                        'id' => $report->report_id,
-                        'observed_at' => $report->observed_at->toIso8601String(),
-                        'agent_version' => $report->agent_version,
-                        'cpu' => $report->cpu,
-                        'memory' => $report->memory,
-                        'disk' => $report->disk,
-                        'permission_denied' => $report->permission_denied,
-                    ],
-                ),
+            'range' => $range,
+            'reports' => $reports->latest('observed_at')->latest('id')->paginate(10)->withQueryString()->through(
+                static fn (ServerReport $report): array => [
+                    'id' => $report->report_id,
+                    'observed_at' => $report->observed_at->toIso8601String(),
+                    'agent_version' => $report->agent_version,
+                    'cpu' => $report->cpu,
+                    'memory' => $report->memory,
+                    'disk' => $report->disk,
+                    'permission_denied' => $report->permission_denied,
+                ],
+            ),
             'usage' => ServerResources::usage($server->latestReport()->first()),
-            'series' => $this->series($server),
+            'series' => UsageCharts::server($server, now()->subDays(config()->integer('monitoring.history_days'))->toImmutable()),
             'limits' => collect(ServerResources::METRICS)->mapWithKeys(static fn (string $metric): array => [$metric => ServerResources::limits($metric)])->all(),
             'services' => $server->components()->with(['latestSample', 'application:id,name'])->orderBy('unit')->get()
                 ->map(static fn (ServerComponent $component): array => [
@@ -90,23 +94,6 @@ final class ServerController extends Controller
                     'resolved_at' => $incident->resolved_at?->toIso8601String(),
                 ]),
         ]);
-    }
-
-    /**
-     * Three days of readings as 15-minute maximums, for the usage charts.
-     *
-     * @return array{since: int, until: int, bucket: int, points: list<array<string, int|null>>}
-     */
-    private function series(Server $server): array
-    {
-        $since = now()->subDays(config()->integer('monitoring.history_days'))->toImmutable();
-
-        return TimeSeries::chart($since, TimeSeries::maxPerBucket(
-            DB::table('server_reports')->where('server_id', $server->id)->where('observed_at', '>=', $since)
-                ->orderBy('observed_at')->get(['observed_at', ...ServerResources::METRICS]),
-            'observed_at',
-            ServerResources::METRICS,
-        ));
     }
 
     public function store(Request $request): RedirectResponse

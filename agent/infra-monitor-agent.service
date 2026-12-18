@@ -6,6 +6,8 @@ After=network-online.target
 [Service]
 Type=oneshot
 DynamicUser=yes
+StateDirectory=infra-monitor-agent
+StateDirectoryMode=0700
 EnvironmentFile=/etc/infra-monitor-agent/origin
 LoadCredential=agent-token:/etc/infra-monitor-agent/token
 ExecStart=/usr/bin/python3 -I /opt/monitoring-agent/monitoring_agent.py

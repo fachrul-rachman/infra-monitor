@@ -12,9 +12,9 @@ use App\Monitoring\ExternalCheckStatus;
 use App\Monitoring\IncidentLifecycle;
 use App\Monitoring\MonitoredUrl;
 use App\Monitoring\ServerComponents;
-use App\Monitoring\TimeSeries;
+use App\Monitoring\UsageCharts;
 use App\Support\AdminAccount;
-use Carbon\CarbonImmutable;
+use App\Support\HistoryRange;
 use Closure;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -37,11 +37,13 @@ final class ApplicationController extends Controller
         ]);
     }
 
-    public function show(Application $application, ExternalCheckStatus $checks): Response
+    public function show(Request $request, Application $application, ExternalCheckStatus $checks): Response
     {
         $application->load(['latestExternalObservation', 'activeIncident', 'latestHeartbeat', 'latestInternalCheck', 'server:id,name']);
         $since = now()->subDays(config()->integer('monitoring.history_days'));
-        $history = $application->externalObservations()->where('scheduled_at', '>=', $since)->latest('scheduled_at')->latest('id')->paginate(50)
+        $checksQuery = $application->externalObservations();
+        $range = HistoryRange::apply($checksQuery, 'scheduled_at', $request);
+        $history = $checksQuery->latest('scheduled_at')->latest('id')->paginate(10)
             ->through(fn (ExternalObservation $observation): array => $checks->evidence($observation, $application->external_check_generation))
             ->withQueryString();
         $lastHeartbeat = $application->latestHeartbeat;
@@ -51,7 +53,8 @@ final class ApplicationController extends Controller
             'application' => $this->present($application, $checks),
             'history' => $history,
             'historyDays' => config()->integer('monitoring.history_days'),
-            'series' => $this->series($application, $since->toImmutable()),
+            'range' => $range,
+            'series' => UsageCharts::application($application, $since->toImmutable()),
             'slowMs' => config()->integer('monitoring.slow_ms'),
             'resources' => $application->components()->with(['latestSample', 'server:id,name'])->get()
                 ->map(static fn (ServerComponent $component): array => [
@@ -94,24 +97,6 @@ final class ApplicationController extends Controller
                     ])->withQueryString(),
             ],
         ]);
-    }
-
-    /**
-     * Response time and worst status per 15 minutes, for the chart. Severity is 0 healthy, 1 unknown, 2 warning, 3 critical.
-     *
-     * @return array{since: int, until: int, bucket: int, points: list<array<string, int|null>>}
-     */
-    private function series(Application $application, CarbonImmutable $since): array
-    {
-        $severity = ['healthy' => 0, 'unknown' => 1, 'warning' => 2, 'critical' => 3];
-        $rows = DB::table('external_observations')->where('application_id', $application->id)
-            ->where('checked_at', '>=', $since)->orderBy('checked_at')->get(['checked_at', 'latency_ms', 'confirmed_status'])
-            ->map(static fn (object $row): object => (object) [
-                'checked_at' => $row->checked_at, 'latency_ms' => $row->latency_ms,
-                'severity' => $severity[$row->confirmed_status] ?? 1,
-            ]);
-
-        return TimeSeries::chart($since, TimeSeries::maxPerBucket($rows, 'checked_at', ['latency_ms', 'severity']));
     }
 
     public function store(Request $request): RedirectResponse

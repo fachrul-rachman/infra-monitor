@@ -11,14 +11,18 @@ final class TimeSeries
     public const int BUCKET_SECONDS = 900;
 
     /**
-     * The chart payload: the window it covers and its points.
+     * The chart payload: the window it covers (from the first reading, at most as far back as $since) and its points.
      *
      * @param  list<array<string, int|null>>  $points
      * @return array{since: int, until: int, bucket: int, points: list<array<string, int|null>>}
      */
     public static function chart(CarbonImmutable $since, array $points, int $seconds = self::BUCKET_SECONDS): array
     {
-        return ['since' => $since->getTimestamp(), 'until' => now()->getTimestamp(), 'bucket' => $seconds, 'points' => $points];
+        $until = now()->getTimestamp();
+        // The window starts at the first reading when that is later, so a young history fills the chart.
+        $start = min(max($since->getTimestamp(), $points[0]['t'] ?? 0), $until - $seconds);
+
+        return ['since' => $start, 'until' => $until, 'bucket' => $seconds, 'points' => $points];
     }
 
     /**

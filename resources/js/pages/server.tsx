@@ -8,6 +8,8 @@ import { percent } from '../components/meter';
 import TimeChart from '../components/time-chart';
 import type { Series } from '../components/time-chart';
 import type { ExternalMonitor } from '../components/external-check-status';
+import HistoryFilter from '../components/history-filter';
+import type { HistoryRange } from '../components/history-filter';
 import { ArchiveIcon, EditIcon, PlusIcon } from '../components/icons';
 import {
     Button,
@@ -193,6 +195,7 @@ export default function Server({
     historyDays,
     series,
     limits,
+    range,
     reports,
     incidents,
 }: {
@@ -218,6 +221,7 @@ export default function Server({
         'cpu' | 'memory' | 'disk',
         { warning: number; critical: number }
     >;
+    range: HistoryRange;
     reports: Paginated<Report>;
     incidents: Incident[];
 }) {
@@ -415,7 +419,7 @@ export default function Server({
                             )}
                         </div>
                         <p className="mt-6 text-fg-3">
-                            Dashed lines mark the limits. Each point is the
+                            Tinted zones mark the limits. Each point is the
                             highest reading in 15 minutes, so short spikes stay
                             visible. A break in a line means the agent did not
                             report.
@@ -612,14 +616,19 @@ export default function Server({
                 <Panel
                     title="Report history"
                     flush
-                    actions={<HistoryWindow days={historyDays} />}
+                    actions={
+                        <HistoryFilter
+                            range={range}
+                            only={['reports', 'range']}
+                        />
+                    }
                 >
                     {reports.data.length === 0 ? (
                         <EmptyState
                             title={
-                                'No agent reports in the last ' +
-                                historyDays +
-                                ' days'
+                                range.from || range.to
+                                    ? 'No agent reports in this period'
+                                    : 'No agent reports yet'
                             }
                         />
                     ) : (

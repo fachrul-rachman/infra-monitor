@@ -20,55 +20,47 @@ export function percent(value: number): string {
     return Number((value / 100).toFixed(1)) + '%';
 }
 
+/** The word for a level that a screen reader hears next to a figure. */
+export function levelWord(level: Status): string {
+    return levelWords[level];
+}
+
 /**
- * One resource reading: its name, the figure and a bar that takes the color of its level.
- * The figure and the level word sit in the text, so color is never the only signal.
+ * A bar for one resource reading, taking the color of its level. The figure and the level word belong
+ * next to it in the text, so color is never the only signal.
  */
-export default function Meter({
+export default function MeterBar({
     label,
     value,
     level,
+    className,
 }: {
     label: string;
     /** Hundredths of a percent, or null when the agent could not read it. */
     value: number | null;
     level: Status;
+    className?: string;
 }) {
     const width = value === null ? 0 : Math.min(100, value / 100);
 
     return (
-        <div className="grid gap-2">
-            <div className="flex items-baseline justify-between gap-3">
-                <span className="text-fg-2">{label}</span>
-                <span
-                    className={cn(
-                        'font-mono tabular-nums',
-                        level === 'critical' && 'text-crit',
-                        level === 'warning' && 'text-warn',
-                    )}
-                >
-                    {value === null ? '—' : percent(value)}
-                    <span className="sr-only"> ({levelWords[level]})</span>
-                </span>
-            </div>
+        <div
+            role="meter"
+            aria-label={label}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(width)}
+            aria-valuetext={
+                value === null
+                    ? 'Unavailable'
+                    : percent(value) + ', ' + levelWords[level]
+            }
+            className={cn('h-2 overflow-hidden rounded bg-card', className)}
+        >
             <div
-                role="meter"
-                aria-label={label}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={Math.round(width)}
-                aria-valuetext={
-                    value === null
-                        ? 'Unavailable'
-                        : percent(value) + ', ' + levelWords[level]
-                }
-                className="h-2 overflow-hidden rounded bg-page"
-            >
-                <div
-                    className={cn('h-full rounded', fillTone[level])}
-                    style={{ width: width + '%' }}
-                />
-            </div>
+                className={cn('h-full rounded', fillTone[level])}
+                style={{ width: width + '%' }}
+            />
         </div>
     );
 }

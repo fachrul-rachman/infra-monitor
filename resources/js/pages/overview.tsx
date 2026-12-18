@@ -6,7 +6,9 @@ import ExternalCheckStatus from '../components/external-check-status';
 import type { ExternalMonitor } from '../components/external-check-status';
 import HealthBar, { statusOrder } from '../components/health-bar';
 import type { Counts } from '../components/health-bar';
-import Meter from '../components/meter';
+import MeterBar, { levelWord, percent } from '../components/meter';
+import { Sparkline, StatusStrip } from '../components/time-chart';
+import type { Series } from '../components/time-chart';
 import {
     DataTable,
     EmptyState,
@@ -20,6 +22,7 @@ import {
 import type { Status } from '../components/ui';
 import { formatBytes } from '../lib/incident';
 import { formatTime } from '../lib/time';
+import { cn } from '../lib/utils';
 
 type Services = { database: boolean; scheduler: boolean; queue: boolean };
 type Security = { status: string; openCritical: number };
@@ -54,12 +57,10 @@ const kindNames: Record<Kind, string> = {
 const sum = (counts: Counts) =>
     statusOrder.reduce((total, status) => total + counts[status], 0);
 
+type Metric = 'cpu' | 'memory' | 'disk';
 type Usage = {
     observed_at: string;
-    metrics: Record<
-        'cpu' | 'memory' | 'disk',
-        { value: number | null; level: Status }
-    >;
+    metrics: Record<Metric, { value: number | null; level: Status }>;
 };
 type ServerCard = {
     id: number;
@@ -68,6 +69,7 @@ type ServerCard = {
     health: Status;
     status: string;
     usage: Usage | null;
+    series: Series<Record<Metric, number | null>>;
 };
 type ApplicationCard = {
     id: number;
@@ -77,6 +79,7 @@ type ApplicationCard = {
     latency_ms: number | null;
     http_status: number | null;
     usage: { cpu: number | null; memory_bytes: number } | null;
+    series: Series<Record<'latency_ms' | 'severity', number | null>>;
 };
 type BackupCard = {
     id: number;
@@ -85,6 +88,7 @@ type BackupCard = {
     health: Status;
     status: string;
     timezone: string;
+    runs: { outcome: string; size_bytes: number | null }[];
     last: {
         outcome: string;
         finished_at: string | null;
@@ -97,6 +101,13 @@ type Cards = {
     servers: ServerCard[];
     applications: ApplicationCard[];
     backups: BackupCard[];
+};
+type Limits = Record<Metric, { warning: number; critical: number }>;
+
+const metricNames: Record<Metric, string> = {
+    cpu: 'CPU',
+    memory: 'Memory',
+    disk: 'Disk',
 };
 
 const cardClass =
@@ -139,7 +150,84 @@ function Section({
     );
 }
 
-function ServerTile({ server }: { server: ServerCard }) {
+const innerTile = 'rounded-lg border bg-page p-4';
+const bigFigure = 'font-mono text-3xl leading-9 tabular-nums';
+
+/** One metric of a server: the figure, its level and, except for the slow disk, a small chart. */
+function MetricTile({
+    metric,
+    reading,
+    series,
+    limit,
+}: {
+    metric: Metric;
+    reading: { value: number | null; level: Status };
+    series: Series<Record<Metric, number | null>>;
+    limit: { warning: number; critical: number };
+}) {
+    const peak = series.points.reduce(
+        (max, point) => Math.max(max, point[metric] ?? 0),
+        0,
+    );
+
+    return (
+        <div className={innerTile}>
+            <p className="text-fg-2">{metricNames[metric]}</p>
+            <div className="mt-1 flex items-end justify-between gap-3">
+                <div className="min-w-0">
+                    <p
+                        className={cn(
+                            bigFigure,
+                            reading.level === 'critical' && 'text-crit',
+                            reading.level === 'warning' && 'text-warn',
+                        )}
+                    >
+                        {reading.value === null ? '—' : percent(reading.value)}
+                        <span className="sr-only">
+                            {' '}
+                            ({levelWord(reading.level)})
+                        </span>
+                    </p>
+                    <p className="text-fg-3">Last 24 hours</p>
+                </div>
+                {metric !== 'disk' && series.points.length > 0 && (
+                    <div className="w-1/2 max-w-36 min-w-16">
+                        <Sparkline
+                            series={series}
+                            value={metric}
+                            domain={[0, 10000]}
+                            marks={[
+                                { value: limit.warning, tone: 'warn' },
+                                { value: limit.critical, tone: 'crit' },
+                            ]}
+                            label={
+                                metricNames[metric] +
+                                ' over the last 24 hours, peak ' +
+                                percent(peak)
+                            }
+                        />
+                    </div>
+                )}
+            </div>
+            {metric === 'disk' && (
+                <MeterBar
+                    label="Disk"
+                    value={reading.value}
+                    level={reading.level}
+                    className="mt-3"
+                />
+            )}
+        </div>
+    );
+}
+
+function ServerTile({
+    server,
+    limits,
+}: {
+    server: ServerCard;
+    limits: Limits;
+}) {
     return (
         <article className={cardClass}>
             <header className="flex items-start justify-between gap-3">
@@ -150,34 +238,54 @@ function ServerTile({ server }: { server: ServerCard }) {
                     >
                         {server.name}
                     </Link>
-                    <p className="text-fg-3">{server.environment}</p>
+                    <p className="text-fg-3">
+                        {server.environment}
+                        {server.usage && (
+                            <>
+                                {' · Reported '}
+                                <RelativeTime
+                                    value={server.usage.observed_at}
+                                />
+                            </>
+                        )}
+                    </p>
                 </div>
                 <StatusBadge status={server.health} label={server.status} />
             </header>
             {server.usage ? (
-                <>
-                    <div className="mt-5 grid gap-4">
-                        <Meter label="CPU" {...server.usage.metrics.cpu} />
-                        <Meter
-                            label="Memory"
-                            {...server.usage.metrics.memory}
+                <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                    {(['cpu', 'memory', 'disk'] as const).map((metric) => (
+                        <MetricTile
+                            key={metric}
+                            metric={metric}
+                            reading={server.usage!.metrics[metric]}
+                            series={server.series}
+                            limit={limits[metric]}
                         />
-                        <Meter label="Disk" {...server.usage.metrics.disk} />
-                    </div>
-                    <p className="mt-4 text-fg-3">
-                        Reported{' '}
-                        <RelativeTime value={server.usage.observed_at} />
-                    </p>
-                </>
+                    ))}
+                </div>
             ) : (
-                <p className="mt-5 text-fg-2">Waiting for the first report</p>
+                <p className="mt-4 text-fg-2">Waiting for the first report</p>
             )}
         </article>
     );
 }
 
-function ApplicationTile({ application }: { application: ApplicationCard }) {
-    const { monitor } = application;
+function ApplicationTile({
+    application,
+    slowMs,
+}: {
+    application: ApplicationCard;
+    slowMs: number;
+}) {
+    const { monitor, series } = application;
+    const peak = series.points.reduce(
+        (max, point) => Math.max(max, point.latency_ms ?? 0),
+        0,
+    );
+    const bad = series.points.filter(
+        (point) => (point.severity ?? 0) >= 2,
+    ).length;
 
     return (
         <article className={cardClass}>
@@ -189,45 +297,109 @@ function ApplicationTile({ application }: { application: ApplicationCard }) {
                     >
                         {application.name}
                     </Link>
-                    <p className="text-fg-3">{application.environment}</p>
+                    <p className="text-fg-3">
+                        {application.environment}
+                        {monitor.last_checked_at && (
+                            <>
+                                {' · Checked '}
+                                <RelativeTime value={monitor.last_checked_at} />
+                            </>
+                        )}
+                    </p>
                 </div>
                 <div className="shrink-0">
                     <ExternalCheckStatus monitor={monitor} />
                 </div>
             </header>
-            <dl className="mt-4 grid gap-1 text-fg-2">
-                {application.latency_ms !== null && (
-                    <div className="flex justify-between gap-3">
-                        <dt>Response</dt>
-                        <dd className="font-mono text-fg tabular-nums">
-                            {application.latency_ms} ms
-                            {application.http_status !== null &&
-                                ' · ' + application.http_status}
-                        </dd>
+            <div className="mt-4 flex items-end justify-between gap-3">
+                <div className="min-w-0">
+                    <p className={bigFigure}>
+                        {application.latency_ms === null
+                            ? '—'
+                            : application.latency_ms}
+                        <span className="ml-1 font-sans text-base text-fg-3">
+                            ms
+                        </span>
+                    </p>
+                    <p className="text-fg-3">Last 24 hours</p>
+                </div>
+                {series.points.length > 0 && (
+                    <div className="w-1/2 max-w-40 min-w-16">
+                        <Sparkline
+                            series={series}
+                            value="latency_ms"
+                            domain={[0, Math.max(peak * 1.15, 200)]}
+                            marks={[{ value: slowMs, tone: 'warn' }]}
+                            label={
+                                'Response time over the last 24 hours, slowest ' +
+                                peak +
+                                ' ms'
+                            }
+                        />
                     </div>
                 )}
-                {application.usage && (
-                    <div className="flex justify-between gap-3">
-                        <dt>Usage</dt>
-                        <dd className="font-mono text-fg tabular-nums">
-                            {application.usage.cpu !== null &&
-                                Number(
-                                    (application.usage.cpu / 100).toFixed(1),
-                                ) + '% · '}
-                            {formatBytes(application.usage.memory_bytes)}
-                        </dd>
-                    </div>
-                )}
-                {monitor.last_checked_at && (
-                    <div className="flex justify-between gap-3">
-                        <dt>Checked</dt>
-                        <dd className="text-fg">
-                            <RelativeTime value={monitor.last_checked_at} />
-                        </dd>
-                    </div>
-                )}
-            </dl>
+            </div>
+            {series.points.length > 0 && (
+                <StatusStrip
+                    series={series}
+                    className="mt-3"
+                    label={
+                        bad +
+                        ' of ' +
+                        series.points.length +
+                        ' periods in the last 24 hours had a warning or critical status.'
+                    }
+                />
+            )}
+            {application.usage && (
+                <p className="mt-3 flex justify-between gap-3 text-fg-2">
+                    <span>Usage</span>
+                    <span className="font-mono text-fg tabular-nums">
+                        {application.usage.cpu !== null &&
+                            percent(application.usage.cpu) + ' · '}
+                        {formatBytes(application.usage.memory_bytes)}
+                    </span>
+                </p>
+            )}
         </article>
+    );
+}
+
+/** The sizes of the last runs as small bars; a failed run is a full red bar. */
+function RunBars({ runs }: { runs: BackupCard['runs'] }) {
+    const largest = Math.max(1, ...runs.map((run) => run.size_bytes ?? 0));
+
+    return (
+        <div
+            role="img"
+            aria-label={
+                'Size of the last ' +
+                runs.length +
+                ' runs, ' +
+                runs.filter((run) => run.outcome !== 'succeeded').length +
+                ' failed.'
+            }
+            className="flex h-10 w-1/2 max-w-36 min-w-16 items-end gap-1"
+        >
+            {runs.map((run, index) => (
+                <div
+                    key={index}
+                    className={cn(
+                        'min-w-1 flex-1 rounded-sm',
+                        run.outcome === 'succeeded' ? 'bg-fg-3' : 'bg-crit',
+                    )}
+                    style={{
+                        height:
+                            run.outcome === 'succeeded'
+                                ? Math.max(
+                                      12,
+                                      ((run.size_bytes ?? 0) / largest) * 100,
+                                  ) + '%'
+                                : '100%',
+                    }}
+                />
+            ))}
+        </div>
     );
 }
 
@@ -248,20 +420,22 @@ function BackupTile({ backup }: { backup: BackupCard }) {
                 </div>
                 <StatusBadge status={backup.health} label={backup.status} />
             </header>
-            <dl className="mt-4 grid gap-1 text-fg-2">
-                <div className="flex justify-between gap-3">
-                    <dt>Last run</dt>
-                    <dd className="text-fg">
+            <div className="mt-4 flex items-end justify-between gap-3">
+                <div className="min-w-0">
+                    <p className={bigFigure}>
+                        {last?.size_bytes != null
+                            ? formatBytes(last.size_bytes)
+                            : '—'}
+                    </p>
+                    <p className="text-fg-3">
                         {last === null ? (
-                            'None reported'
+                            'No run reported yet'
                         ) : (
                             <>
                                 {last.outcome === 'succeeded'
                                     ? 'Succeeded'
                                     : 'Failed'}
                                 {last.manual && ' (manual)'}
-                                {last.size_bytes !== null &&
-                                    ' · ' + formatBytes(last.size_bytes)}
                                 {last.finished_at && (
                                     <>
                                         {' · '}
@@ -272,17 +446,18 @@ function BackupTile({ backup }: { backup: BackupCard }) {
                                 )}
                             </>
                         )}
-                    </dd>
+                    </p>
                 </div>
-                {backup.next_run && (
-                    <div className="flex justify-between gap-3">
-                        <dt>Next run</dt>
-                        <dd className="text-fg">
-                            {formatTime(backup.next_run, backup.timezone)}
-                        </dd>
-                    </div>
-                )}
-            </dl>
+                {backup.runs.length > 0 && <RunBars runs={backup.runs} />}
+            </div>
+            {backup.next_run && (
+                <p className="mt-3 flex justify-between gap-3 text-fg-2">
+                    <span>Next run</span>
+                    <span className="text-fg">
+                        {formatTime(backup.next_run, backup.timezone)}
+                    </span>
+                </p>
+            )}
         </article>
     );
 }
@@ -364,6 +539,8 @@ export default function Overview({
     health,
     security,
     cards,
+    limits,
+    slowMs,
     counts,
     attention,
     generatedAt,
@@ -371,11 +548,13 @@ export default function Overview({
     health: Services;
     security: Security;
     cards: Cards;
+    limits: Limits;
+    slowMs: number;
     counts: Record<(typeof kinds)[number]['key'], Counts>;
     attention: Attention[];
     generatedAt: string;
 }) {
-    usePoll(30_000, {
+    usePoll(60_000, {
         only: [
             'health',
             'security',
@@ -504,11 +683,12 @@ export default function Overview({
                             href="/servers"
                             count={cards.servers.length}
                         >
-                            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                            <div className="grid gap-4">
                                 {cards.servers.map((server) => (
                                     <ServerTile
                                         key={server.id}
                                         server={server}
+                                        limits={limits}
                                     />
                                 ))}
                             </div>
@@ -526,6 +706,7 @@ export default function Overview({
                                     <ApplicationTile
                                         key={application.id}
                                         application={application}
+                                        slowMs={slowMs}
                                     />
                                 ))}
                             </div>

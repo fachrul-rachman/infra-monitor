@@ -26,6 +26,15 @@ export function formatTime(
     return format.format(new Date(value)) + (jakarta ? ' WIB' : '');
 }
 
+const dayFormat = new Intl.DateTimeFormat('en-CA', {
+    timeZone: OPERATING_ZONE,
+});
+
+/** A calendar day in the operating zone as "2026-12-18", counted from today. */
+export function dayString(daysAgo = 0): string {
+    return dayFormat.format(new Date(Date.now() - daysAgo * 86_400_000));
+}
+
 const shortFormat = new Intl.DateTimeFormat('en-GB', {
     timeZone: OPERATING_ZONE,
     day: 'numeric',

@@ -2,6 +2,8 @@ import { Head, Link, usePoll } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 import AdminLayout from '../components/admin-layout';
 import ExternalCheckStatus from '../components/external-check-status';
+import HistoryFilter from '../components/history-filter';
+import type { HistoryRange } from '../components/history-filter';
 import type { MonitoredApplication } from '../components/external-check-status';
 import {
     DataTable,
@@ -155,6 +157,7 @@ export default function ApplicationChecks({
     internalChecks,
     resources,
     historyDays,
+    range,
     series,
     slowMs,
 }: {
@@ -167,6 +170,7 @@ export default function ApplicationChecks({
     heartbeat: Heartbeat;
     internalChecks: InternalChecks;
     historyDays: number;
+    range: HistoryRange;
     series: Series<Record<'latency_ms' | 'severity', number | null>>;
     slowMs: number;
     resources: (Omit<TrackedService, 'application'> & { server: string })[];
@@ -381,10 +385,10 @@ export default function ApplicationChecks({
                                 }
                             />
                             <p className="mt-2 text-fg-3">
-                                Line: slowest response in each 15 minutes,
-                                dashed above {slowMs} ms is slow. Strip: worst
-                                status in each 15 minutes (green healthy, yellow
-                                warning, red critical).
+                                Line: slowest response in each 15 minutes, the
+                                tinted zone above {slowMs} ms is slow. Strip:
+                                worst status in each 15 minutes (green healthy,
+                                yellow warning, red critical).
                             </p>
                         </div>
                     </Panel>
@@ -484,14 +488,19 @@ export default function ApplicationChecks({
                 <Panel
                     title="Check history"
                     flush
-                    actions={<HistoryWindow days={historyDays} />}
+                    actions={
+                        <HistoryFilter
+                            range={range}
+                            only={['history', 'range']}
+                        />
+                    }
                 >
                     {history.data.length === 0 ? (
                         <EmptyState
                             title={
-                                'No external check results in the last ' +
-                                historyDays +
-                                ' days'
+                                range.from || range.to
+                                    ? 'No external check results in this period'
+                                    : 'No external check results yet'
                             }
                         >
                             Results appear after the first scheduled check.
