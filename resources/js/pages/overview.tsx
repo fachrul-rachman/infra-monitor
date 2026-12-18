@@ -1,17 +1,17 @@
 import { Head, Link, usePoll } from '@inertiajs/react';
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import type { ReactNode } from 'react';
 import AdminLayout from '../components/admin-layout';
+import Carousel from '../components/carousel';
 import ExternalCheckStatus from '../components/external-check-status';
 import type { ExternalMonitor } from '../components/external-check-status';
 import HealthBar, { statusOrder } from '../components/health-bar';
+import { ChevronIcon } from '../components/icons';
 import type { Counts } from '../components/health-bar';
 import MeterBar, { levelWord, percent } from '../components/meter';
 import { Sparkline, StatusStrip } from '../components/time-chart';
 import type { Series } from '../components/time-chart';
 import {
-    DataTable,
-    EmptyState,
     PageHeader,
     Panel,
     RelativeTime,
@@ -130,7 +130,7 @@ function Section({
     const id = useId();
 
     return (
-        <section aria-labelledby={id}>
+        <section aria-labelledby={id} className="min-w-0">
             <h2
                 id={id}
                 className="mb-3 flex items-baseline gap-3 text-base font-medium"
@@ -535,6 +535,152 @@ function GetStarted({
     );
 }
 
+type Issue = {
+    key: string;
+    name: string;
+    type: string;
+    href: string | null;
+    health: Status;
+    label?: string;
+    monitor?: ExternalMonitor;
+};
+
+const SHOWN_ISSUES = 5;
+
+/**
+ * The one status line at the top. When everything is healthy it is a single calm line; when something is
+ * wrong it lists what, most urgent first, as links. The breakdown by health sits in a fold, closed at first.
+ */
+function StatusBar({
+    issues,
+    totals,
+    total,
+}: {
+    issues: Issue[];
+    totals: Counts;
+    total: number;
+}) {
+    const [all, setAll] = useState(false);
+    const worst: Status = issues[0]?.health ?? 'healthy';
+    const headline =
+        issues.length === 0
+            ? 'All healthy'
+            : statusOrder
+                  .filter((status) => issues.some((i) => i.health === status))
+                  .map(
+                      (status) =>
+                          issues.filter((i) => i.health === status).length +
+                          ' ' +
+                          status,
+                  )
+                  .join(' · ');
+    const shown = all ? issues : issues.slice(0, SHOWN_ISSUES);
+
+    return (
+        <section
+            aria-label="Status"
+            className={cn(
+                'min-w-0 rounded-xl border bg-card',
+                worst === 'critical' && 'border-crit/50',
+                worst === 'warning' && 'border-warn/50',
+            )}
+        >
+            <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 px-5 py-4">
+                <StatusBadge status={worst} label={headline} />
+                <span className="text-fg-3">{total} assets monitored</span>
+            </div>
+            {issues.length > 0 && (
+                <ul className="divide-y border-t">
+                    {shown.map((issue) => (
+                        <li
+                            key={issue.key}
+                            className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-5 py-3"
+                        >
+                            <span className="flex min-w-0 flex-wrap items-baseline gap-x-3">
+                                {issue.href ? (
+                                    <Link
+                                        href={issue.href}
+                                        className="font-medium break-words underline-offset-4 hover:underline"
+                                    >
+                                        {issue.name}
+                                    </Link>
+                                ) : (
+                                    <span className="font-medium">
+                                        {issue.name}
+                                    </span>
+                                )}
+                                <span className="text-fg-3">{issue.type}</span>
+                            </span>
+                            {issue.monitor ? (
+                                <ExternalCheckStatus monitor={issue.monitor} />
+                            ) : (
+                                <StatusBadge
+                                    status={issue.health}
+                                    label={issue.label}
+                                />
+                            )}
+                        </li>
+                    ))}
+                    {issues.length > SHOWN_ISSUES && (
+                        <li className="px-5 py-3">
+                            <button
+                                type="button"
+                                aria-expanded={all}
+                                onClick={() => setAll(!all)}
+                                className="text-fg-2 underline-offset-4 transition-colors duration-150 ease-soft hover:text-fg hover:underline"
+                            >
+                                {all
+                                    ? 'Show fewer'
+                                    : 'Show all ' + issues.length}
+                            </button>
+                        </li>
+                    )}
+                </ul>
+            )}
+            <Fold title="Breakdown by health">
+                <HealthBar counts={totals} className="h-4" />
+                <dl className="mt-5 grid grid-cols-2 gap-6 lg:grid-cols-4">
+                    {statusOrder.map((status) => (
+                        <Stat
+                            key={status}
+                            status={status}
+                            value={totals[status]}
+                            hint={
+                                Math.round((totals[status] / total) * 100) +
+                                '% of assets'
+                            }
+                        />
+                    ))}
+                </dl>
+            </Fold>
+        </section>
+    );
+}
+
+/** A native disclosure: closed at first, keyboard and screen reader friendly with no script. */
+function Fold({
+    title,
+    aside,
+    children,
+}: {
+    title: string;
+    aside?: ReactNode;
+    children: ReactNode;
+}) {
+    return (
+        <details className="group border-t">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-4 px-5 py-3 text-fg-2 transition-colors duration-150 ease-soft marker:hidden hover:text-fg [&::-webkit-details-marker]:hidden">
+                <span className="flex items-center gap-2">
+                    <ChevronIcon className="size-4 transition-transform duration-150 ease-soft group-open:rotate-90" />
+                    {title}
+                </span>
+                {aside}
+            </summary>
+            <div className="px-5 pt-2 pb-5">{children}</div>
+        </details>
+    );
+}
+
 export default function Overview({
     health,
     security,
@@ -543,7 +689,6 @@ export default function Overview({
     slowMs,
     counts,
     attention,
-    generatedAt,
 }: {
     health: Services;
     security: Security;
@@ -577,105 +722,61 @@ export default function Overview({
         { label: 'Scheduler heartbeat', available: health.scheduler },
         { label: 'Queue worker heartbeat', available: health.queue },
     ];
+    const down = services.filter((service) => !service.available);
+    const securityNote =
+        security.openCritical > 0
+            ? security.openCritical + ' critical finding(s)'
+            : security.status;
+    const securityShown = security.status !== 'Not monitored';
+
+    // Everything that needs a look, most urgent first. A stopped scheduler or queue worker means the
+    // monitor itself is blind, so it is listed here and not left in the fold at the bottom.
+    const issues: Issue[] = [
+        ...attention.map((item) => ({
+            key: item.kind + item.id,
+            name: item.name,
+            type: kindNames[item.kind],
+            href: paths[item.kind] + item.id,
+            health: item.health,
+            label: item.label,
+            monitor: item.monitor,
+        })),
+        ...down.map((service) => ({
+            key: service.label,
+            name: service.label,
+            type: 'Infra Monitor',
+            href: null,
+            health: 'warning' as Status,
+            label: 'Unavailable',
+        })),
+        ...(security.openCritical > 0 || security.status === 'Unknown'
+            ? [
+                  {
+                      key: 'security',
+                      name: 'Security monitoring',
+                      type: 'Wazuh',
+                      href: '/security',
+                      health: (security.openCritical > 0
+                          ? 'critical'
+                          : 'warning') as Status,
+                      label: securityNote,
+                  },
+              ]
+            : []),
+    ].sort(
+        (a, b) => statusOrder.indexOf(a.health) - statusOrder.indexOf(b.health),
+    );
 
     return (
         <AdminLayout>
             <Head title="Overview" />
-            <PageHeader
-                title="Overview"
-                meta={
-                    <>
-                        Updated <RelativeTime value={generatedAt} />
-                    </>
-                }
-            />
+            <PageHeader title="Overview" />
             {total === 0 ? (
                 <GetStarted counts={counts} />
             ) : (
-                <div className="grid gap-8">
+                <div className="grid grid-cols-[minmax(0,1fr)] gap-8">
                     <GetStarted counts={counts} />
-                    <div className="grid gap-4 xl:grid-cols-3">
-                        <Panel>
-                            <p className="flex items-baseline gap-3">
-                                <span className="font-mono text-5xl leading-none tabular-nums">
-                                    {total}
-                                </span>
-                                <span className="text-fg-2">
-                                    assets monitored
-                                </span>
-                            </p>
-                            <HealthBar counts={totals} className="mt-6 h-6" />
-                            <dl className="mt-6 grid grid-cols-2 gap-6">
-                                {statusOrder.map((status) => (
-                                    <Stat
-                                        key={status}
-                                        status={status}
-                                        value={totals[status]}
-                                        hint={
-                                            Math.round(
-                                                (totals[status] / total) * 100,
-                                            ) + '% of assets'
-                                        }
-                                    />
-                                ))}
-                            </dl>
-                        </Panel>
-
-                        <Panel
-                            title="Needs attention"
-                            flush
-                            className="xl:col-span-2"
-                        >
-                            {attention.length === 0 ? (
-                                <EmptyState title="Nothing needs attention">
-                                    Every monitored asset is healthy.
-                                </EmptyState>
-                            ) : (
-                                <DataTable
-                                    caption="Assets that need attention"
-                                    rows={attention}
-                                    rowKey={(item) => item.kind + item.id}
-                                    columns={[
-                                        {
-                                            header: 'Asset',
-                                            primary: true,
-                                            cell: (item) => (
-                                                <Link
-                                                    href={
-                                                        paths[item.kind] +
-                                                        item.id
-                                                    }
-                                                    className="font-medium break-words underline-offset-4 hover:underline"
-                                                >
-                                                    {item.name}
-                                                </Link>
-                                            ),
-                                        },
-                                        {
-                                            header: 'Type',
-                                            className: 'text-fg-2',
-                                            cell: (item) =>
-                                                kindNames[item.kind],
-                                        },
-                                        {
-                                            header: 'Status',
-                                            cell: (item) =>
-                                                item.monitor ? (
-                                                    <ExternalCheckStatus
-                                                        monitor={item.monitor}
-                                                    />
-                                                ) : (
-                                                    <StatusBadge
-                                                        status={item.health}
-                                                        label={item.label}
-                                                    />
-                                                ),
-                                        },
-                                    ]}
-                                />
-                            )}
-                        </Panel>
-                    </div>
+                    <StatusBar issues={issues} totals={totals} total={total} />
 
                     {cards.servers.length > 0 && (
                         <Section
@@ -701,7 +802,7 @@ export default function Overview({
                             href="/applications"
                             count={cards.applications.length}
                         >
-                            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+                            <Carousel label="Applications" noun="applications">
                                 {cards.applications.map((application) => (
                                     <ApplicationTile
                                         key={application.id}
@@ -709,31 +810,47 @@ export default function Overview({
                                         slowMs={slowMs}
                                     />
                                 ))}
+                            </Carousel>
+                        </Section>
+                    )}
+
+                    {cards.backups.length > 0 && (
+                        <Section
+                            title="Backups"
+                            href="/backups"
+                            count={cards.backups.length}
+                        >
+                            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                                {cards.backups.map((backup) => (
+                                    <BackupTile
+                                        key={backup.id}
+                                        backup={backup}
+                                    />
+                                ))}
                             </div>
                         </Section>
                     )}
 
-                    <div className="grid items-start gap-8 xl:grid-cols-3">
-                        {cards.backups.length > 0 && (
-                            <div className="xl:col-span-2">
-                                <Section
-                                    title="Backups"
-                                    href="/backups"
-                                    count={cards.backups.length}
-                                >
-                                    <div className="grid gap-4 sm:grid-cols-2">
-                                        {cards.backups.map((backup) => (
-                                            <BackupTile
-                                                key={backup.id}
-                                                backup={backup}
-                                            />
-                                        ))}
-                                    </div>
-                                </Section>
-                            </div>
-                        )}
-
-                        <Panel title="Infra Monitor services">
+                    <section
+                        aria-label="Infra Monitor system"
+                        className="min-w-0 rounded-xl border bg-card [&>details]:border-t-0"
+                    >
+                        <Fold
+                            title="Infra Monitor system"
+                            aside={
+                                down.length === 0 ? (
+                                    <StatusBadge
+                                        status="healthy"
+                                        label="All running"
+                                    />
+                                ) : (
+                                    <StatusBadge
+                                        status="warning"
+                                        label={down.length + ' unavailable'}
+                                    />
+                                )
+                            }
+                        >
                             <dl className="divide-y">
                                 {services.map(({ label, available }) => (
                                     <div
@@ -757,31 +874,24 @@ export default function Overview({
                                         </dd>
                                     </div>
                                 ))}
-                                <div className="flex items-center justify-between gap-4 pt-3">
-                                    <dt>
-                                        <Link
-                                            href="/security"
-                                            className="underline-offset-4 hover:underline"
-                                        >
-                                            Security monitoring
-                                        </Link>
-                                    </dt>
-                                    <dd className="flex flex-wrap items-center justify-end gap-x-3 text-fg-2">
-                                        {security.openCritical > 0 && (
-                                            <StatusBadge
-                                                status="critical"
-                                                label={
-                                                    security.openCritical +
-                                                    ' critical'
-                                                }
-                                            />
-                                        )}
-                                        {security.status}
-                                    </dd>
-                                </div>
+                                {securityShown && (
+                                    <div className="flex items-center justify-between gap-4 pt-3">
+                                        <dt>
+                                            <Link
+                                                href="/security"
+                                                className="underline-offset-4 hover:underline"
+                                            >
+                                                Security monitoring
+                                            </Link>
+                                        </dt>
+                                        <dd className="text-fg-2">
+                                            {securityNote}
+                                        </dd>
+                                    </div>
+                                )}
                             </dl>
-                        </Panel>
-                    </div>
+                        </Fold>
+                    </section>
                 </div>
             )}
         </AdminLayout>

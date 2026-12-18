@@ -174,3 +174,6 @@ export const UnknownIcon = icon(
         <path d="M3.71 6.4a9.95 9.95 0 0 1 2.7-2.69" />
     </>,
 );
+
+/** Points right. Rotate it for a disclosure, or mirror it for "previous". */
+export const ChevronIcon = icon(<path d="m9 18 6-6-6-6" />);
