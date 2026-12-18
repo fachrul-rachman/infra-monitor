@@ -143,3 +143,24 @@ it('shows tracked services on the server and application pages and prunes old sa
     ServerHeartbeat::pruneHistory();
     expect(ServerComponentSample::query()->count())->toBe(0);
 });
+
+it('replies to every accepted report with the names of the services the owner registered', function (): void {
+    [$server, $token] = serviceServer();
+    $report = [
+        'schema_version' => 1, 'report_id' => (string) Str::uuid(), 'observed_at' => now()->utc()->format('Y-m-d\TH:i:s\Z'),
+        'agent_version' => '0.5.0', 'resources' => ['cpu' => 1000, 'memory' => 2000, 'disk' => 3000], 'permission_denied' => [],
+    ];
+
+    $this->withToken($token)->postJson('/api/v1/server-reports', $report)->assertCreated()->assertExactJson(['accepted' => true, 'services' => []]);
+
+    $server->components()->create(['unit' => 'nginx.service']);
+    $server->components()->create(['unit' => 'docker:web-1']);
+    $other = Server::query()->create(['name' => 'Other', 'environment' => 'Testing']);
+    $other->components()->create(['unit' => 'private.service']);
+
+    $this->postJson('/api/v1/server-reports', $report)->assertOk()
+        ->assertExactJson(['accepted' => true, 'services' => ['docker:web-1', 'nginx.service']]);
+    $fresh = array_replace($report, ['report_id' => (string) Str::uuid(), 'observed_at' => now()->addSecond()->utc()->format('Y-m-d\TH:i:s\Z')]);
+    $this->postJson('/api/v1/server-reports', $fresh)->assertCreated()
+        ->assertExactJson(['accepted' => true, 'services' => ['docker:web-1', 'nginx.service']]);
+});

@@ -39,6 +39,31 @@ class AgentTests(unittest.TestCase):
                 self.assertEqual(agent.cpu_usage(), -1)
             self.assertEqual(snapshot.call_count, 3)
 
+    def test_the_dashboard_list_is_remembered_and_comes_first(self):
+        with tempfile.TemporaryDirectory() as state, patch.dict(agent.os.environ, {"STATE_DIRECTORY": state}):
+            self.assertEqual(agent.remembered_services(), [])
+            agent.remember_services(["docker:web-1", "bad name", "../x.service", "nginx.service", 7])
+            self.assertEqual(agent.remembered_services(), ["docker:web-1", "nginx.service"])
+            agent.remember_services("not a list")
+            self.assertEqual(agent.remembered_services(), ["docker:web-1", "nginx.service"])
+            (Path(state) / "services").write_text("{broken")
+            self.assertEqual(agent.remembered_services(), [])
+        with patch.dict(agent.os.environ, {}, clear=True):
+            agent.remember_services(["nginx.service"])
+            self.assertEqual(agent.remembered_services(), [])
+
+    def test_a_reply_is_always_truthy_and_carries_the_services(self):
+        self.assertEqual(agent.parse_reply(b'{"accepted":true,"services":["a.service"]}'), {"accepted": True, "services": ["a.service"]})
+        self.assertEqual(agent.parse_reply(b"not json"), {"accepted": True})
+        self.assertEqual(agent.parse_reply(b"[1]"), {"accepted": True})
+
+    @patch.object(agent.http.client, "HTTPSConnection")
+    def test_send_report_returns_the_reply(self, create_connection):
+        response = MagicMock(status=201)
+        response.read.return_value = b'{"accepted":true,"services":["a.service"]}'
+        create_connection.return_value.getresponse.return_value.__enter__.return_value = response
+        self.assertEqual(agent.send_report("monitor.example", "fixture", {}), {"accepted": True, "services": ["a.service"]})
+
     def test_endpoint_disallows_non_https_credentials_and_paths(self):
         self.assertEqual(agent.endpoint_host("https://monitor.example/"), "monitor.example")
         for url in (

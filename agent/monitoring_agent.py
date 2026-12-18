@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 REPORT_PATH = "/api/v1/server-reports"
 CGROUP_ROOT = Path("/sys/fs/cgroup/system.slice")
 # Written every minute by the root-owned infra-monitor-containers timer: one "name id" pair per line.
@@ -24,6 +24,8 @@ UNIT_PATTERN = re.compile(
 CONTAINER_ID = re.compile(r"[a-f0-9]{64}")
 # CPU is the average since the previous run, so the counters of that run are kept here.
 CPU_STATE_NAME = "cpu"
+# The services the owner registered in the dashboard, remembered from the monitor's last reply.
+SERVICES_STATE_NAME = "services"
 CPU_MIN_SECONDS = 20
 CPU_MAX_SECONDS = 600
 MAX_SERVICES = 20
@@ -101,6 +103,37 @@ def disk_usage():
     stats = os.statvfs("/")
     used = stats.f_blocks - stats.f_bfree
     return basis_points(used, used + stats.f_bavail)
+
+
+def state_file(name):
+    directory = os.environ.get("STATE_DIRECTORY")
+    return Path(directory) / name if directory else None
+
+
+def remembered_services():
+    """The names the monitor sent in its last reply, or none when there is no state or it is unreadable."""
+    path = state_file(SERVICES_STATE_NAME)
+    if path is None:
+        return []
+    try:
+        names = json.loads(path.read_text(encoding="ascii"))
+    except (OSError, ValueError):
+        return []
+    return [name for name in names if isinstance(name, str)] if isinstance(names, list) else []
+
+
+def remember_services(names):
+    """Keep only well-formed names from the monitor's reply, so a bad reply can never reach the file."""
+    path = state_file(SERVICES_STATE_NAME)
+    if path is None or not isinstance(names, list):
+        return
+    valid = tracked_units(",".join(name for name in names if isinstance(name, str)))
+    try:
+        temporary = path.with_name(path.name + ".tmp")
+        temporary.write_text(json.dumps(valid), encoding="ascii")
+        temporary.replace(path)
+    except OSError:
+        pass
 
 
 def tracked_units(setting):
@@ -203,6 +236,18 @@ def endpoint_host(endpoint):
     return host
 
 
+def parse_reply(reply):
+    """The monitor's JSON reply as a dict that is always truthy, so success stays easy to test."""
+    result = {"accepted": True}
+    try:
+        data = json.loads(reply)
+    except ValueError:
+        return result
+    if isinstance(data, dict):
+        result.update(data)
+    return result
+
+
 def send_report(host, token, report):
     body = json.dumps(report).encode("ascii")
     headers = {
@@ -217,8 +262,9 @@ def send_report(host, token, report):
             connection.request("POST", REPORT_PATH, body=body, headers=headers)
             with connection.getresponse() as response:
                 status = response.status
+                reply = response.read(8192) if status in (200, 201) else b""
             if status in (200, 201):
-                return True
+                return parse_reply(reply)
             if status < 500 and status not in (408, 425):
                 print(f"Report refused (HTTP {status}).", file=sys.stderr)
                 return False
@@ -246,8 +292,14 @@ def main():
     except (KeyError, ValueError, OSError):
         print("Agent origin or protected credential is unavailable or invalid.", file=sys.stderr)
         return 1
-    units = tracked_units(os.environ.get("TRACKED_SERVICES", ""))
-    return 0 if send_report(host, token, collect_report(units)) else 1
+    # The dashboard's list comes first, so it is never cut off by the limit; the settings file adds to it.
+    units = tracked_units(",".join([*remembered_services(), os.environ.get("TRACKED_SERVICES", "")]))
+    result = send_report(host, token, collect_report(units))
+    if not result:
+        return 1
+    if "services" in result:
+        remember_services(result["services"])
+    return 0
 
 
 if __name__ == "__main__":

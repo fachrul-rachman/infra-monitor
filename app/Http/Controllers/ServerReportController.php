@@ -71,7 +71,7 @@ final class ServerReportController extends Controller
                 $existing->fill($attributes);
                 abort_if($existing->isDirty(), 409);
 
-                return response()->json(['accepted' => true]);
+                return response()->json(['accepted' => true, 'services' => self::services($server)]);
             }
 
             abort_if($observedAt->lt($receivedAt->subMinutes(5)) || $observedAt->gt($receivedAt->addSeconds(30)), 422);
@@ -82,7 +82,17 @@ final class ServerReportController extends Controller
             ServerResources::record($server);
             ServerComponents::record($server, $observedAt, $input['services'] ?? []);
 
-            return response()->json(['accepted' => true], 201);
+            return response()->json(['accepted' => true, 'services' => self::services($server)], 201);
         }, 3);
+    }
+
+    /**
+     * The services the owner registered for this server, so the agent knows which ones to read. Names only.
+     *
+     * @return list<string>
+     */
+    private static function services(Server $server): array
+    {
+        return array_values($server->components()->orderBy('unit')->pluck('unit')->map(static fn (mixed $unit): string => (string) $unit)->all());
     }
 }
