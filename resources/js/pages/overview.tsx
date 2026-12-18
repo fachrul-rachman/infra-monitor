@@ -196,6 +196,7 @@ function MetricTile({
                             series={series}
                             value={metric}
                             domain={[0, 10000]}
+                            format={percent}
                             marks={[
                                 { value: limit.warning, tone: 'warn' },
                                 { value: limit.critical, tone: 'crit' },
@@ -329,6 +330,7 @@ function ApplicationTile({
                             series={series}
                             value="latency_ms"
                             domain={[0, Math.max(peak * 1.15, 200)]}
+                            format={(value) => `${value} ms`}
                             marks={[{ value: slowMs, tone: 'warn' }]}
                             label={
                                 'Response time over the last 24 hours, slowest ' +
@@ -352,14 +354,22 @@ function ApplicationTile({
                 />
             )}
             {application.usage && (
-                <p className="mt-3 flex justify-between gap-3 text-fg-2">
-                    <span>Usage</span>
-                    <span className="font-mono text-fg tabular-nums">
-                        {application.usage.cpu !== null &&
-                            percent(application.usage.cpu) + ' · '}
-                        {formatBytes(application.usage.memory_bytes)}
+                <div className="mt-3 flex flex-wrap justify-between gap-x-3 gap-y-1 text-fg-2">
+                    <span>
+                        CPU{' '}
+                        <span className="font-mono text-fg tabular-nums">
+                            {application.usage.cpu === null
+                                ? '—'
+                                : percent(application.usage.cpu)}
+                        </span>
                     </span>
-                </p>
+                    <span>
+                        Memory{' '}
+                        <span className="font-mono text-fg tabular-nums">
+                            {formatBytes(application.usage.memory_bytes)}
+                        </span>
+                    </span>
+                </div>
             )}
         </article>
     );

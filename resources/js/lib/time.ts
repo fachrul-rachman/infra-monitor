@@ -48,6 +48,14 @@ export function formatShort(seconds: number): string {
     return shortFormat.format(new Date(seconds * 1000));
 }
 
+/** A compact time range for a chart bucket in the operating zone. */
+export function formatShortRange(start: number, end: number): string {
+    return (
+        shortFormat.formatRange(new Date(start * 1000), new Date(end * 1000)) +
+        ' WIB'
+    );
+}
+
 /** "3 minutes ago" within a day, the absolute time after that. */
 export function formatRelative(value: string, now: number): string {
     const seconds = Math.round((new Date(value).getTime() - now) / 1000);

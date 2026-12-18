@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { PointerEvent } from 'react';
-import { formatShort, formatTime } from '../lib/time';
+import { formatShort, formatShortRange, formatTime } from '../lib/time';
 import { cn } from '../lib/utils';
 
 /** What the server sends: a window in epoch seconds and one point per bucket. */
@@ -116,6 +116,45 @@ function Lines({ lines }: { lines: { tone: Tone; path: string }[] }) {
     ));
 }
 
+/** Select the reading for the time under the pointer, leaving missing periods empty. */
+export function readingAt(points: Row['points'], time: number, bucket: number) {
+    return points.find((point) => time >= point.t && time < point.t + bucket);
+}
+
+function useChartHover(series: Row, points: Row['points']) {
+    const [hover, setHover] = useState<number | null>(null);
+
+    function move(event: PointerEvent<HTMLDivElement>) {
+        const box = event.currentTarget.getBoundingClientRect();
+        const t =
+            series.since +
+            ((event.clientX - box.left) / box.width) *
+                (series.until - series.since);
+        const point = readingAt(points, t, series.bucket);
+        setHover(point?.t ?? null);
+    }
+
+    return {
+        shown: points.find((point) => point.t === hover),
+        handlers: {
+            onPointerEnter: move,
+            onPointerMove: move,
+            onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
+                move(event);
+                if (event.pointerType === 'touch') {
+                    event.currentTarget.focus({ preventScroll: true });
+                }
+            },
+            onPointerLeave: (event: PointerEvent<HTMLDivElement>) => {
+                if (event.pointerType !== 'touch') setHover(null);
+            },
+            onPointerCancel: () => setHover(null),
+            onBlur: () => setHover(null),
+            tabIndex: -1,
+        },
+    };
+}
+
 /**
  * A line over time, drawn as plain SVG. Tinted zones mark the limits, the line takes the color of the
  * limit it has crossed, and a break in the line is a break in reporting. Hover or touch shows the
@@ -137,40 +176,17 @@ export default function TimeChart({
     format: (value: number) => string;
     label: string;
 }) {
-    const [hover, setHover] = useState<number | null>(null);
-    const span = series.until - series.since;
     const { x, y } = scales(series, domain);
     const { lines, points } = buildLines(series, value, domain, marks);
     const sorted = [...marks].sort((a, b) => a.value - b.value);
-
-    function move(event: PointerEvent<HTMLDivElement>) {
-        const box = event.currentTarget.getBoundingClientRect();
-        const t =
-            series.since + ((event.clientX - box.left) / box.width) * span;
-        let nearest: number | null = null;
-        let best = Infinity;
-        for (const point of points) {
-            const distance = Math.abs(point.t + series.bucket / 2 - t);
-            if (distance <= series.bucket && distance < best) {
-                best = distance;
-                nearest = point.t;
-            }
-        }
-        setHover(nearest);
-    }
-
-    const shown = points.find((point) => point.t === hover);
+    const { shown, handlers } = useChartHover(series, points);
     const shownLeft = shown
         ? (x(shown.t + series.bucket / 2) / WIDTH) * 100
         : 0;
 
     return (
         <div>
-            <div
-                className="relative touch-pan-y"
-                onPointerMove={move}
-                onPointerLeave={() => setHover(null)}
-            >
+            <div className="relative touch-pan-y" {...handlers}>
                 <svg
                     role="img"
                     aria-label={label}
@@ -263,7 +279,7 @@ export default function TimeChart({
 }
 
 /**
- * A small version of TimeChart for a card: just the line and a dot on the latest reading. The dot is left
+ * A small version of TimeChart with a pointer-driven reading. The latest dot is left
  * out when the latest reading is old, so a silent source does not look alive.
  */
 export function Sparkline({
@@ -271,12 +287,14 @@ export function Sparkline({
     value,
     domain,
     marks = [],
+    format,
     label,
 }: {
     series: Row;
     value: string;
     domain: [number, number];
     marks?: ChartMark[];
+    format: (value: number) => string;
     label: string;
 }) {
     const { x, y } = scales(series, domain);
@@ -284,9 +302,19 @@ export function Sparkline({
     const last = points[points.length - 1];
     const live =
         last !== undefined && series.until - last.t <= series.bucket * 2;
+    const { shown, handlers } = useChartHover(series, points);
+    const dot = shown ?? (live ? last : undefined);
+    const left = dot
+        ? Math.min(100, (x(dot.t + series.bucket / 2) / WIDTH) * 100)
+        : 0;
 
     return (
-        <div role="img" aria-label={label} className="relative h-10 w-full">
+        <div
+            role="img"
+            aria-label={label}
+            className="relative z-10 h-10 w-full cursor-crosshair touch-pan-y"
+            {...handlers}
+        >
             <svg
                 aria-hidden="true"
                 viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
@@ -295,19 +323,38 @@ export function Sparkline({
             >
                 <Lines lines={lines} />
             </svg>
-            {live && (
+            {dot && (
                 <span
                     aria-hidden="true"
                     className={cn(
-                        'absolute size-2 -translate-1/2 rounded-full',
-                        dotTone[toneOf(last[value] as number, marks)],
+                        'pointer-events-none absolute size-2 -translate-1/2 rounded-full',
+                        dotTone[toneOf(dot[value] as number, marks)],
                     )}
                     style={{
-                        left:
-                            (x(last.t + series.bucket / 2) / WIDTH) * 100 + '%',
-                        top: (y(last[value] as number) / HEIGHT) * 100 + '%',
+                        left: left + '%',
+                        top: (y(dot[value] as number) / HEIGHT) * 100 + '%',
                     }}
                 />
+            )}
+            {shown && (
+                <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute bottom-full z-20 mb-2 w-max max-w-40 rounded-lg border bg-raised px-3 py-2 text-xs shadow-lg"
+                    style={{ right: `max(0px, calc(${100 - left}% - 4rem))` }}
+                >
+                    <p className="text-fg-3">
+                        {formatShortRange(
+                            shown.t,
+                            Math.min(shown.t + series.bucket, series.until),
+                        )}
+                    </p>
+                    <p className="font-mono text-sm tabular-nums">
+                        <span className="font-sans text-xs text-fg-3">
+                            Peak{' '}
+                        </span>
+                        {format(shown[value] as number)}
+                    </p>
+                </div>
             )}
         </div>
     );
