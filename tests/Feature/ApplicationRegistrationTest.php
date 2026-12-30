@@ -82,6 +82,62 @@ it('registers and edits the approved target without making a request', function 
     Http::assertNothingSent();
 });
 
+it('keeps the bearer token encrypted and lets the admin replace or remove it', function (): void {
+    signedInApplicationAdmin();
+    $base = ['name' => 'Protected fixture', 'environment' => 'Testing', 'url' => PILOT_URL];
+    $token = 'test-bearer.ABC_123~+/=';
+    $this->post('/applications', $base + ['external_bearer_token' => $token])->assertRedirect('/applications');
+
+    $application = Application::query()->sole();
+    $path = "/applications/{$application->id}";
+    expect($application->external_bearer_token)->toBe($token)
+        ->and($application->getRawOriginal('external_bearer_token'))->not->toBe($token)
+        ->and($application->toArray())->not->toHaveKey('external_bearer_token');
+    foreach (['/applications' => 'applications.0', $path => 'application'] as $page => $prop) {
+        $this->get($page)->assertDontSee($token)->assertInertia(fn (AssertableInertia $inertia) => $inertia
+            ->where($prop.'.has_external_bearer_token', true)
+            ->missing($prop.'.external_bearer_token'));
+    }
+
+    $this->patch($path, $base + ['external_bearer_token' => ''])->assertRedirect('/applications');
+    expect($application->refresh()->external_bearer_token)->toBe($token)
+        ->and($application->external_check_generation)->toBe(1);
+
+    $replacement = 'test-bearer.replacement';
+    $this->patch($path, $base + ['external_bearer_token' => $replacement])->assertRedirect('/applications');
+    expect($application->refresh()->external_bearer_token)->toBe($replacement)
+        ->and($application->external_check_generation)->toBe(2);
+
+    $this->patch($path, $base + ['clear_external_bearer_token' => true])->assertRedirect('/applications');
+    expect($application->refresh()->external_bearer_token)->toBeNull()
+        ->and($application->external_check_generation)->toBe(3);
+
+    $this->patch($path, $base + ['external_bearer_token' => $replacement])->assertRedirect('/applications');
+    $changed = [...$base, 'url' => 'https://support.example.com/health'];
+    $this->patch($path, $changed)->assertRedirect('/applications');
+    expect($application->refresh()->external_bearer_token)->toBeNull()
+        ->and($application->external_check_generation)->toBe(5);
+
+    $this->patch($path, $changed + ['external_bearer_token' => $replacement])->assertRedirect('/applications');
+    $this->post($path.'/archive')->assertRedirect('/applications');
+    expect($application->refresh()->external_bearer_token)->toBeNull();
+});
+
+it('rejects bearer tokens for HTTP and invalid token values without flashing secrets', function (): void {
+    signedInApplicationAdmin();
+    $base = ['name' => 'Protected fixture', 'environment' => 'Testing', 'url' => PILOT_URL];
+    foreach (['Bearer test-token', "test-token\r\nInjected: header", "test-token\n", str_repeat('a', 4097)] as $token) {
+        $this->post('/applications', $base + ['external_bearer_token' => $token])
+            ->assertSessionHasErrors('external_bearer_token')
+            ->assertSessionMissing('_old_input.external_bearer_token');
+    }
+
+    $this->post('/applications', [...$base, 'url' => 'http://support.example.com/health', 'external_bearer_token' => 'test-token'])
+        ->assertSessionHasErrors('external_bearer_token')
+        ->assertSessionMissing('_old_input.external_bearer_token');
+    $this->assertDatabaseCount('applications', 0);
+});
+
 it('rejects unsafe or duplicate addresses and unknown servers on registration and edit', function (): void {
     signedInApplicationAdmin();
     Http::fake();

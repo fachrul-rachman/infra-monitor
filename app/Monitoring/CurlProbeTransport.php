@@ -4,13 +4,25 @@ namespace App\Monitoring;
 
 use Carbon\CarbonImmutable;
 use CurlHandle;
+use SensitiveParameter;
 
 class CurlProbeTransport
 {
     /** @param list<string> $addresses */
-    public function request(string $url, string $host, int $port, array $addresses, int $timeoutMs, int $expectedStatus, int $dnsLatencyMs = 0): ProbeResult
-    {
-        if ($url === '') {
+    public function request(
+        string $url,
+        string $host,
+        int $port,
+        array $addresses,
+        int $timeoutMs,
+        int $expectedStatus,
+        int $dnsLatencyMs = 0,
+        #[SensitiveParameter] ?string $bearerToken = null,
+    ): ProbeResult {
+        if ($url === '' || ($bearerToken !== null && (
+            ! str_starts_with($url, 'https://') || strlen($bearerToken) > BearerToken::MAX_LENGTH
+            || preg_match(BearerToken::PATTERN, $bearerToken) !== 1
+        ))) {
             return new ProbeResult(CheckOutcome::Blocked);
         }
 
@@ -25,7 +37,7 @@ class CurlProbeTransport
         $bodyLimitReached = false;
         $options = [
             CURLOPT_URL => $url,
-            CURLOPT_PROTOCOLS_STR => 'http,https',
+            CURLOPT_PROTOCOLS_STR => $bearerToken === null ? 'http,https' : 'https',
             CURLOPT_RESOLVE => [$host.':'.$port.':'.implode(',', $pinned)],
             CURLOPT_PROXY => '',
             CURLOPT_FOLLOWLOCATION => false,
@@ -56,6 +68,10 @@ class CurlProbeTransport
                 return $bytes;
             },
         ];
+
+        if ($bearerToken !== null) {
+            $options[CURLOPT_HTTPHEADER] = ['Authorization: Bearer '.$bearerToken];
+        }
 
         if (! curl_setopt_array($curl, $options)) {
             return new ProbeResult(CheckOutcome::ProbeUnavailable);

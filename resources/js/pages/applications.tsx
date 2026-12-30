@@ -1,5 +1,5 @@
 import { Head, Link, useForm, usePage, usePoll } from '@inertiajs/react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import AdminLayout from '../components/admin-layout';
 import ExternalCheckStatus from '../components/external-check-status';
@@ -19,6 +19,7 @@ import {
 } from '../components/ui';
 
 type Application = MonitoredApplication & {
+    has_external_bearer_token: boolean;
     server_id: number | null;
     server: { id: number; name: string } | null;
 };
@@ -33,6 +34,7 @@ function ApplicationForm({
     servers: ServerOption[];
     onFinish: () => void;
 }) {
+    const tokenHelp = useId();
     const form = useForm({
         name: application?.name ?? '',
         environment: application?.environment ?? '',
@@ -40,7 +42,12 @@ function ApplicationForm({
         expected_http_status: String(application?.expected_http_status ?? 200),
         external_check_enabled: application?.external_check_enabled ?? true,
         server_id: application?.server_id ? String(application.server_id) : '',
+        external_bearer_token: '',
+        clear_external_bearer_token: false,
     });
+    const hasToken = application?.has_external_bearer_token ?? false;
+    const addressChanged =
+        application !== null && form.data.url.trim() !== application.url;
 
     function save(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
@@ -75,11 +82,65 @@ function ApplicationForm({
                     placeholder="https://app.example.com/health"
                     value={form.data.url}
                     aria-invalid={Boolean(form.errors.url)}
-                    onChange={(event) =>
-                        form.setData('url', event.target.value)
-                    }
+                    onChange={(event) => {
+                        form.setData({
+                            ...form.data,
+                            url: event.target.value,
+                            external_bearer_token: '',
+                            clear_external_bearer_token: false,
+                        });
+                    }}
                 />
             </Field>
+            <div className="grid gap-2">
+                <Field
+                    label="Bearer token (optional)"
+                    error={form.errors.external_bearer_token}
+                >
+                    <input
+                        className={controlClass}
+                        type="password"
+                        autoComplete="new-password"
+                        maxLength={4096}
+                        disabled={form.data.clear_external_bearer_token}
+                        value={form.data.external_bearer_token}
+                        aria-describedby={tokenHelp}
+                        aria-invalid={Boolean(
+                            form.errors.external_bearer_token,
+                        )}
+                        onChange={(event) =>
+                            form.setData(
+                                'external_bearer_token',
+                                event.target.value,
+                            )
+                        }
+                    />
+                </Field>
+                <p id={tokenHelp} className="text-fg-3">
+                    {hasToken && addressChanged
+                        ? 'Changing the address clears the saved token. Enter a token for the new address if needed.'
+                        : hasToken
+                          ? 'Token saved. Leave blank to keep it or enter a replacement.'
+                          : 'For HTTPS checks only. Enter the token without the Bearer prefix.'}
+                </p>
+            </div>
+            {hasToken && !addressChanged && (
+                <label className="flex min-h-11 items-center gap-3 font-medium md:min-h-9">
+                    <input
+                        type="checkbox"
+                        checked={form.data.clear_external_bearer_token}
+                        onChange={(event) =>
+                            form.setData({
+                                ...form.data,
+                                clear_external_bearer_token:
+                                    event.target.checked,
+                                external_bearer_token: '',
+                            })
+                        }
+                    />
+                    Remove saved token
+                </label>
+            )}
             <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Environment" error={form.errors.environment}>
                     <input

@@ -2,6 +2,8 @@
 
 namespace App\Monitoring;
 
+use SensitiveParameter;
+
 class ExternalProbe
 {
     public function __construct(
@@ -9,10 +11,10 @@ class ExternalProbe
         private readonly CurlProbeTransport $transport,
     ) {}
 
-    public function run(string $url, int $expectedStatus): ProbeResult
+    public function run(string $url, int $expectedStatus, #[SensitiveParameter] ?string $bearerToken = null): ProbeResult
     {
         $target = MonitoredUrl::parse($url);
-        if ($target === null) {
+        if ($target === null || ($bearerToken !== null && $target['port'] !== 443)) {
             return new ProbeResult(CheckOutcome::Blocked);
         }
         ['host' => $host, 'port' => $port] = $target;
@@ -36,7 +38,7 @@ class ExternalProbe
             return new ProbeResult(CheckOutcome::Timeout);
         }
 
-        return $this->transport->request($url, $host, $port, $addresses, $remaining, $expectedStatus, $dnsLatencyMs);
+        return $this->transport->request($url, $host, $port, $addresses, $remaining, $expectedStatus, $dnsLatencyMs, $bearerToken);
     }
 
     private static function isPublic(string $address): bool

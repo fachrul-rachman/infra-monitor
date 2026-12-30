@@ -48,7 +48,7 @@ it('persists sanitized observations and confirms health, warning and recovery be
     $expires = now()->addDays(45);
     $probe = Mockery::mock(ExternalProbe::class);
     $ok = new ProbeResult(CheckOutcome::Ok, 200, 70, $expires);
-    $probe->shouldReceive('run')->times(6)->with($application->url, 200)->andReturn(
+    $probe->shouldReceive('run')->times(6)->with($application->url, 200, null)->andReturn(
         $ok,
         $ok,
         new ProbeResult(CheckOutcome::Timeout),
@@ -98,6 +98,23 @@ it('skips disabled and archived checks and ignores results from superseded setti
     $job->handle($probe);
 
     $this->assertDatabaseCount('external_observations', 0);
+});
+
+it('loads the current bearer token on the worker for the matching check configuration', function (): void {
+    config(['monitoring.live_checks_enabled' => true]);
+    $application = monitoredTestApplication();
+    $token = 'test-bearer.worker';
+    $application->forceFill(['external_bearer_token' => $token, 'external_check_generation' => 2])->save();
+    $probe = Mockery::mock(ExternalProbe::class);
+    $probe->shouldReceive('run')->once()->with($application->url, 200, $token)
+        ->andReturn(new ProbeResult(CheckOutcome::Ok, 200, 90));
+
+    (new CheckExternalApplication($application->id, 1, now()->timestamp))->handle($probe);
+    $job = new CheckExternalApplication($application->id, 2, now()->timestamp);
+    expect(serialize($job))->not->toContain($token);
+    $job->handle($probe);
+    $this->assertDatabaseCount('external_observations', 1);
+    expect($application->externalObservations()->sole()->toJson())->not->toContain($token);
 });
 
 it('shows check history to the admin and keeps older evidence when settings change', function (): void {

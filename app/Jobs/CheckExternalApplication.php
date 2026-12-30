@@ -53,7 +53,7 @@ final class CheckExternalApplication implements ShouldBeUnique, ShouldQueue
             return;
         }
 
-        $result = $probe->run($application->url, $application->expected_http_status);
+        $result = $probe->run($application->url, $application->expected_http_status, $application->external_bearer_token);
         $checkedAt = now();
 
         DB::transaction(function () use ($result, $checkedAt, $scheduledAt): void {

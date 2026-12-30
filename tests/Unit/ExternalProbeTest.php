@@ -20,6 +20,30 @@ it('does not resolve or connect when the address shape is unsafe', function (): 
     foreach (['https://approved.example:8443/health', 'http://127.0.0.1/health', 'https://localhost/', 'https://user:pass@approved.example/', 'ftp://approved.example/'] as $target) {
         expect($probe->run($target, 200)->outcome)->toBe(CheckOutcome::Blocked);
     }
+    expect($probe->run('http://approved.example/health', 200, 'test-token')->outcome)->toBe(CheckOutcome::Blocked);
+});
+
+it('passes a bearer token to the transport after validating an HTTPS destination', function (): void {
+    $url = 'https://approved.example/health';
+    $token = 'test-bearer.probe';
+    $addresses = ['8.8.8.8'];
+    $dns = Mockery::mock(DnsResolver::class);
+    $dns->shouldReceive('resolve')->once()->with('approved.example', 10.0)->andReturn($addresses);
+    $transport = Mockery::mock(CurlProbeTransport::class);
+    $transport->shouldReceive('request')->once()->with(
+        $url, 'approved.example', 443, $addresses, Mockery::type('int'), 200, Mockery::type('int'), $token,
+    )->andReturn(new ProbeResult(CheckOutcome::Ok, 200, 50));
+
+    expect((new ExternalProbe($dns, $transport))->run($url, 200, $token)->outcome)->toBe(CheckOutcome::Ok);
+});
+
+it('blocks bearer credentials on plain HTTP and invalid credentials before connecting', function (): void {
+    $transport = new CurlProbeTransport;
+
+    expect($transport->request('http://fixture.example/health', 'fixture.example', 80, ['127.0.0.1'], 10, 200, 0, 'test-token')->outcome)
+        ->toBe(CheckOutcome::Blocked)
+        ->and($transport->request('https://fixture.example/health', 'fixture.example', 443, ['127.0.0.1'], 10, 200, 0, "test-token\r\n")->outcome)
+        ->toBe(CheckOutcome::Blocked);
 });
 
 it('rejects the whole DNS answer when an address is nonpublic', function (string $nonpublic): void {
@@ -41,6 +65,7 @@ it('passes only the validated addresses and remaining budget to the HTTP transpo
         'https://approved.example/health', 'approved.example', 443, $addresses,
         Mockery::on(static fn (int $remaining): bool => $remaining > 0 && $remaining <= 10_000), 200,
         Mockery::on(static fn (int $dnsLatencyMs): bool => $dnsLatencyMs >= 0 && $dnsLatencyMs < 10_000),
+        null,
     )->andReturn(new ProbeResult(CheckOutcome::Ok, 200, 50));
 
     expect((new ExternalProbe($dns, $transport))->run('https://approved.example/health', 200)->outcome)

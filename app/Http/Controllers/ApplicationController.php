@@ -8,6 +8,7 @@ use App\Models\ApplicationInternalCheck;
 use App\Models\ExternalObservation;
 use App\Models\Server;
 use App\Models\ServerComponent;
+use App\Monitoring\BearerToken;
 use App\Monitoring\ExternalCheckStatus;
 use App\Monitoring\IncidentLifecycle;
 use App\Monitoring\MonitoredUrl;
@@ -121,9 +122,14 @@ final class ApplicationController extends Controller
             $current = Application::query()->lockForUpdate()->findOrFail($application->id);
             abort_if($current->archived_at !== null, 404);
 
+            $replacement = $attributes['external_bearer_token'] ?? null;
+            unset($attributes['external_bearer_token']);
             $current->fill($attributes);
+            if ($replacement !== null || $current->isDirty('url') || $request->boolean('clear_external_bearer_token')) {
+                $current->external_bearer_token = $replacement;
+            }
             if ($current->isDirty()) {
-                if ($current->isDirty(['url', 'expected_http_status', 'external_check_enabled'])) {
+                if ($current->isDirty(['url', 'expected_http_status', 'external_check_enabled', 'external_bearer_token'])) {
                     $current->external_check_generation++;
                 }
                 $current->save();
@@ -143,6 +149,7 @@ final class ApplicationController extends Controller
             if ($current->archived_at === null) {
                 $current->archived_at = now();
                 $current->laravel_token_hash = null;
+                $current->external_bearer_token = null;
                 $current->save();
                 IncidentLifecycle::closeForArchived('application_id', $current->id);
                 AdminAccount::audit('application.archived', $request->user(), $current->id);
@@ -165,6 +172,7 @@ final class ApplicationController extends Controller
             'archived_at' => $application->archived_at?->toIso8601String(),
             'expected_http_status' => $application->expected_http_status,
             'external_check_enabled' => $application->external_check_enabled,
+            'has_external_bearer_token' => $application->getRawOriginal('external_bearer_token') !== null,
             'server_id' => $application->server_id,
             'server' => $application->server?->only(['id', 'name']),
             'monitor' => $checks->summarize($application),
@@ -174,7 +182,10 @@ final class ApplicationController extends Controller
     /** @return array<string, mixed> */
     private function validated(Request $request, ?int $ignoreId = null): array
     {
-        $validator = Validator::make($request->only(['name', 'environment', 'url', 'external_check_enabled', 'expected_http_status', 'server_id']), [
+        $validator = Validator::make($request->only([
+            'name', 'environment', 'url', 'external_check_enabled', 'expected_http_status', 'server_id',
+            'external_bearer_token', 'clear_external_bearer_token',
+        ]), [
             'name' => ['required', 'string', 'max:120'],
             'environment' => ['required', 'string', 'max:40'],
             'url' => [
@@ -189,15 +200,33 @@ final class ApplicationController extends Controller
             'external_check_enabled' => ['sometimes', 'required', 'boolean'],
             'expected_http_status' => ['sometimes', 'required', 'integer', 'between:200,599'],
             'server_id' => ['nullable', 'integer', Rule::exists('servers', 'id')->whereNull('archived_at')],
+            'external_bearer_token' => ['nullable', 'bail', 'string', 'max:'.BearerToken::MAX_LENGTH, 'regex:'.BearerToken::PATTERN],
+            'clear_external_bearer_token' => ['sometimes', 'boolean'],
         ], [
             'url.unique' => 'This address is already registered.',
             'server_id.exists' => 'Choose a registered server.',
+            'external_bearer_token.regex' => 'Enter the token value without the Bearer prefix or whitespace.',
         ]);
+
+        $validator->after(static function ($validator) use ($request): void {
+            if (! $request->filled('external_bearer_token') || $validator->errors()->has('external_bearer_token')) {
+                return;
+            }
+            $url = $request->input('url');
+            if (! is_string($url) || ! str_starts_with($url, 'https://')) {
+                $validator->errors()->add('external_bearer_token', 'A Bearer token requires an HTTPS address.');
+            } elseif ($request->boolean('clear_external_bearer_token')) {
+                $validator->errors()->add('external_bearer_token', 'Choose whether to replace or remove the saved token.');
+            }
+        });
 
         if ($validator->fails()) {
             throw (new ValidationException($validator))->redirectTo(route('applications.index'));
         }
 
-        return $validator->validated();
+        $attributes = $validator->validated();
+        unset($attributes['clear_external_bearer_token']);
+
+        return $attributes;
     }
 }

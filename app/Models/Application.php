@@ -18,13 +18,14 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property bool $external_check_enabled
  * @property int $expected_http_status
  * @property int $external_check_generation
+ * @property string|null $external_bearer_token
  * @property string|null $laravel_token_hash
  * @property int|null $server_id
  */
-#[Fillable(['name', 'environment', 'url', 'external_check_enabled', 'expected_http_status', 'server_id'])]
+#[Fillable(['name', 'environment', 'url', 'external_check_enabled', 'expected_http_status', 'server_id', 'external_bearer_token'])]
 class Application extends Model
 {
-    protected $hidden = ['laravel_token_hash'];
+    protected $hidden = ['laravel_token_hash', 'external_bearer_token'];
 
     /** @return array<string, string> */
     protected function casts(): array
@@ -34,6 +35,7 @@ class Application extends Model
             'external_check_enabled' => 'boolean',
             'expected_http_status' => 'integer',
             'external_check_generation' => 'integer',
+            'external_bearer_token' => 'encrypted',
         ];
     }
 

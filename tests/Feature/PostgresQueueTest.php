@@ -64,7 +64,7 @@ it('queues and persists an application check through the real PostgreSQL worker'
     ]);
 
     $probe = Mockery::mock(ExternalProbe::class);
-    $probe->shouldReceive('run')->once()->with($application->url, 200)->andReturn(new ProbeResult(CheckOutcome::Ok, 200, 85));
+    $probe->shouldReceive('run')->once()->with($application->url, 200, null)->andReturn(new ProbeResult(CheckOutcome::Ok, 200, 85));
     $this->app->instance(ExternalProbe::class, $probe);
     config(['monitoring.live_checks_enabled' => true]);
 

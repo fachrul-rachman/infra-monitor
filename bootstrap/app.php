@@ -19,6 +19,7 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->prepend(PrivateResponses::class);
+        $middleware->trimStrings(except: ['external_bearer_token']);
         $middleware->prependToPriorityList(SubstituteBindings::class, RequireAdmin::class);
         $middleware->web(append: [
             HandleInertiaRequests::class,
@@ -26,7 +27,7 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        $exceptions->dontFlash(['phone', 'code']);
+        $exceptions->dontFlash(['phone', 'code', 'external_bearer_token']);
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
