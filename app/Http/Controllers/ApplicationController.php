@@ -205,7 +205,7 @@ final class ApplicationController extends Controller
         ], [
             'url.unique' => 'This address is already registered.',
             'server_id.exists' => 'Choose a registered server.',
-            'external_bearer_token.regex' => 'Enter the token value without the Bearer prefix or whitespace.',
+            'external_bearer_token.regex' => 'Enter the token on one line, without the Bearer prefix, whitespace, or hidden characters.',
         ]);
 
         $validator->after(static function ($validator) use ($request): void {

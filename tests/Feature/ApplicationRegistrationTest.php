@@ -85,7 +85,7 @@ it('registers and edits the approved target without making a request', function 
 it('keeps the bearer token encrypted and lets the admin replace or remove it', function (): void {
     signedInApplicationAdmin();
     $base = ['name' => 'Protected fixture', 'environment' => 'Testing', 'url' => PILOT_URL];
-    $token = 'test-bearer.ABC_123~+/=';
+    $token = '123|test-bearer.ABC_123~+/=';
     $this->post('/applications', $base + ['external_bearer_token' => $token])->assertRedirect('/applications');
 
     $application = Application::query()->sole();
@@ -103,7 +103,7 @@ it('keeps the bearer token encrypted and lets the admin replace or remove it', f
     expect($application->refresh()->external_bearer_token)->toBe($token)
         ->and($application->external_check_generation)->toBe(1);
 
-    $replacement = 'test-bearer.replacement';
+    $replacement = 'test-bearer@fixture-123';
     $this->patch($path, $base + ['external_bearer_token' => $replacement])->assertRedirect('/applications');
     expect($application->refresh()->external_bearer_token)->toBe($replacement)
         ->and($application->external_check_generation)->toBe(2);
@@ -126,7 +126,7 @@ it('keeps the bearer token encrypted and lets the admin replace or remove it', f
 it('rejects bearer tokens for HTTP and invalid token values without flashing secrets', function (): void {
     signedInApplicationAdmin();
     $base = ['name' => 'Protected fixture', 'environment' => 'Testing', 'url' => PILOT_URL];
-    foreach (['Bearer test-token', "test-token\r\nInjected: header", "test-token\n", str_repeat('a', 4097)] as $token) {
+    foreach (['Bearer test-token', "test-token\r\nInjected: header", "test-token\n", "test\t-token", "test-token\u{200B}", str_repeat('a', 4097)] as $token) {
         $this->post('/applications', $base + ['external_bearer_token' => $token])
             ->assertSessionHasErrors('external_bearer_token')
             ->assertSessionMissing('_old_input.external_bearer_token');
